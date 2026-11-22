@@ -1,0 +1,14 @@
+{
+  "name": "serverlive-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only Node 22 backend for the home-server dashboard",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/core*.test.js"
+  }
+}

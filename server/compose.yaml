@@ -1,0 +1,24 @@
+services:
+  dashboard:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: serverlive-dashboard
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+    env_file:
+      - .env
+    ports:
+      - "${DASHBOARD_PORT:-8742}:8742"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro

@@ -1,0 +1,12 @@
+*
+!server/package.json
+!server/src
+!server/tools
+!index.html
+!styles.css
+!manifest.json
+!sw.js
+!app.js
+!live.js
+!data.js
+!assets
