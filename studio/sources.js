@@ -1,20 +1,13 @@
-/*
- * Live value engine.
- *
- * Every number on the board comes from a source defined in the user's config —
- * nothing is hardcoded. A source is either a random walk (for live-looking
- * metrics) or a fixed value, and keeps a short history ring buffer for charts.
- */
+import { clamp, uid } from './util.js';
 
 const TICK_MS = 1000;
 const HISTORY = 120;
 const PULL = 0.12;
 
-const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 const num = (value, fallback) => (Number.isFinite(value) ? value : fallback);
 
 export const SOURCE_SCHEMA = [
-  { key: 'label', name: 'Name', type: 'text', required: true },
+  { key: 'label', name: 'Name', type: 'text' },
   { key: 'kind', name: 'Kind', type: 'select', options: [
     { value: 'walk', label: 'Live (random walk)' },
     { value: 'static', label: 'Fixed value' },
@@ -30,7 +23,7 @@ export const SOURCE_SCHEMA = [
 
 export function blankSource() {
   return {
-    id: `s${Math.random().toString(36).slice(2, 8)}`,
+    id: uid('s'),
     label: 'New source',
     kind: 'walk',
     value: 50,
@@ -50,13 +43,25 @@ class LiveSource {
     this.max = num(def.max, 100);
     this.value = clamp(num(def.value, num(def.mean, (this.min + this.max) / 2)), this.min, this.max);
     this.history = [];
-    // Prime the buffer so charts are full on first paint.
+    /* Primed so charts are full on first paint. */
     const now = Date.now();
-    const steps = this.def.kind === 'walk' ? HISTORY : 1;
+    const steps = def.kind === 'walk' ? HISTORY : 1;
     for (let i = steps; i > 0; i -= 1) {
-      if (this.def.kind === 'walk') this.step();
+      this.step();
       this.history.push({ t: now - i * TICK_MS, v: this.value });
     }
+  }
+
+  get ratio() {
+    return this.max > this.min ? clamp((this.value - this.min) / (this.max - this.min), 0, 1) : 0;
+  }
+
+  configure(def) {
+    this.def = def;
+    this.min = num(def.min, 0);
+    this.max = num(def.max, 100);
+    const target = def.kind === 'static' ? num(def.value, this.value) : this.value;
+    this.value = clamp(target, this.min, this.max);
   }
 
   step() {
@@ -75,46 +80,38 @@ class LiveSource {
 }
 
 export class SourceEngine {
-  constructor(sources) {
+  constructor(defs) {
     this.listeners = new Set();
     this.sources = new Map();
-    this.setSources(sources);
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.setSources(defs);
+    setInterval(() => this.tick(), TICK_MS);
   }
 
-  setSources(sources) {
-    const keep = new Map(this.sources);
-    this.sources = new Map();
-    for (const def of sources) {
-      const existing = keep.get(def.id);
-      if (existing) {
-        existing.def = def;
-        existing.min = num(def.min, 0);
-        existing.max = num(def.max, 100);
-        this.sources.set(def.id, existing);
-      } else {
-        this.sources.set(def.id, new LiveSource(def));
-      }
-    }
+  /* Surviving sources keep their history, so editing one never empties its chart. */
+  setSources(defs) {
+    this.sources = new Map(defs.map((def) => {
+      const existing = this.sources.get(def.id);
+      existing?.configure(def);
+      return [def.id, existing ?? new LiveSource(def)];
+    }));
   }
 
   tick() {
     const now = Date.now();
     for (const source of this.sources.values()) source.tick(now);
-    const snapshot = {};
-    for (const [id, source] of this.sources) snapshot[id] = source.value;
-    for (const listener of this.listeners) listener(snapshot, this);
+    for (const listener of this.listeners) listener();
   }
 
   get(id) {
     return this.sources.get(id) ?? null;
   }
 
-  format(id, overrideDecimals = null) {
+  /* toFixed throws outside 0-100, and a half-typed value must not stop the tick loop. */
+  format(id, decimals = null) {
     const source = this.get(id);
     if (!source) return '–';
-    const decimals = overrideDecimals ?? num(source.def.decimals, 0);
-    return source.value.toFixed(decimals);
+    const places = clamp(Math.trunc(Number(decimals ?? source.def.decimals)) || 0, 0, 20);
+    return source.value.toFixed(places);
   }
 
   subscribe(listener) {

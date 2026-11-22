@@ -1,18 +1,22 @@
 /*
- * Widget type registry.
+ * Widget type registry. Adding a type means adding one entry here: the picker
+ * and the editor form are generated from it.
  *
- * Adding a widget type means adding an entry here: its editor form is generated
- * from `schema`, so the studio itself never hardcodes a per-type editor.
- * Each type provides:
- *   name / icon / description — shown in the "Add widget" picker
- *   defaults                  — merged into a new widget instance
- *   headless                  — true to drop the standard title row
- *   schema                    — editable fields, consumed by the editor sheet
- *   render(body, w, api)      — build the widget body once
- *   update(el, w, api)        — refresh live values (called every tick)
+ *   name, icon, description  shown in the "Add widget" picker
+ *   defaults                 merged into a new widget
+ *   headless                 true to drop the standard title row
+ *   schema                   editable fields, see forms.js
+ *   render(body, w, ctx)     builds the body and may return a function called
+ *                            on every tick. ctx is { engine, onDispose }.
+ *
+ * Runtime state stays in render's closure: `w` is saved to the board as is.
  */
 
-import { View, drawStream } from './charts.js';
+import { View, drawStream, lineColor, lineWash } from './charts.js';
+import { el, icon } from './util.js';
+
+const CHART_SPAN_MS = 120_000;
+const UNSAFE_PROTOCOLS = new Set(['javascript:', 'data:', 'vbscript:']);
 
 const PALETTE = [
   { value: '1', label: 'Red' },
@@ -23,12 +27,31 @@ const PALETTE = [
   { value: '6', label: 'Green' },
 ];
 
-const $value = (el) => el.querySelector('[data-w-value]');
+const SOURCE_FIELD = { key: 'source', name: 'Source', type: 'source' };
+const UNIT_FIELD = { key: 'unit', name: 'Unit', type: 'text', hint: 'Overrides the source unit' };
+const DECIMALS_FIELD = { key: 'decimals', name: 'Decimals', type: 'number', min: 0, max: 3, hint: 'Blank: use the source' };
+const WARN_FIELD = { key: 'warnAt', name: 'Warn above', type: 'number', step: 'any' };
+const CRIT_FIELD = { key: 'critAt', name: 'Critical above', type: 'number', step: 'any' };
 
-function levelOf(value, warnAt, critAt) {
-  if (Number.isFinite(critAt) && value >= critAt) return 'crit';
-  if (Number.isFinite(warnAt) && value >= warnAt) return 'warn';
+const unitOf = (w, source) => w.unit || source?.def.unit || '';
+const itemsOf = (w) => (Array.isArray(w.items) ? w.items.filter(Boolean) : []);
+const threshold = (value) => (value === null || value === undefined || value === '' ? NaN : Number(value));
+
+function levelOf(source, w) {
+  if (!source) return 'none';
+  if (source.value >= threshold(w.critAt)) return 'crit';
+  if (source.value >= threshold(w.warnAt)) return 'warn';
   return 'ok';
+}
+
+/* Boards can be imported from a file, so a link must not be able to run script. */
+function safeHref(url) {
+  if (!url) return '#';
+  try {
+    return UNSAFE_PROTOCOLS.has(new URL(url, location.href).protocol) ? '#' : url;
+  } catch {
+    return url;
+  }
 }
 
 export const WIDGET_TYPES = [
@@ -39,32 +62,31 @@ export const WIDGET_TYPES = [
     description: 'A big live number with a unit',
     defaults: { source: '', unit: '', size: 'lg', decimals: null, warnAt: null, critAt: null, note: '' },
     schema: [
-      { key: 'source', name: 'Source', type: 'source' },
-      { key: 'unit', name: 'Unit', type: 'text', hint: 'Overrides the source unit' },
+      SOURCE_FIELD,
+      UNIT_FIELD,
       { key: 'size', name: 'Value size', type: 'select', options: [
-        { value: 'sm', label: 'Small' }, { value: 'md', label: 'Medium' },
-        { value: 'lg', label: 'Large' }, { value: 'xl', label: 'Huge' },
+        { value: 'sm', label: 'Small' },
+        { value: 'md', label: 'Medium' },
+        { value: 'lg', label: 'Large' },
+        { value: 'xl', label: 'Huge' },
       ] },
-      { key: 'decimals', name: 'Decimals', type: 'number', min: 0, max: 3, hint: 'Blank: use the source' },
-      { key: 'warnAt', name: 'Warn above', type: 'number', step: 'any' },
-      { key: 'critAt', name: 'Critical above', type: 'number', step: 'any' },
+      DECIMALS_FIELD,
+      WARN_FIELD,
+      CRIT_FIELD,
       { key: 'note', name: 'Footnote', type: 'text' },
     ],
-    render(body, w) {
-      body.innerHTML = `<p class="value" data-w-value data-size="${w.size || 'lg'}">–</p><p class="value-note" data-w-note></p>`;
-    },
-    update(el, w, api) {
-      const valueEl = $value(el);
-      const noteEl = el.querySelector('[data-w-note]');
-      const source = api.engine.get(w.source);
-      valueEl.textContent = api.engine.format(w.source, w.decimals);
-      valueEl.dataset.size = w.size || 'lg';
-      valueEl.textContent = api.engine.format(w.source, w.decimals);
-      const unit = w.unit || source?.def.unit || '';
-      valueEl.dataset.unit = unit;
-      valueEl.dataset.level = source ? levelOf(source.value, Number(w.warnAt), Number(w.critAt)) : 'none';
-      noteEl.textContent = w.note ?? '';
-      noteEl.hidden = !w.note;
+    render(body, w, { engine }) {
+      const value = el('p', 'value', '–');
+      value.dataset.size = w.size || 'lg';
+      const note = el('p', 'value-note', w.note ?? '');
+      note.hidden = !w.note;
+      body.append(value, note);
+      return () => {
+        const source = engine.get(w.source);
+        value.textContent = engine.format(w.source, w.decimals);
+        value.dataset.unit = unitOf(w, source);
+        value.dataset.level = levelOf(source, w);
+      };
     },
   },
   {
@@ -74,29 +96,29 @@ export const WIDGET_TYPES = [
     description: 'Live line chart of a source',
     defaults: { source: '', color: '1', fill: true, axis: true },
     schema: [
-      { key: 'source', name: 'Source', type: 'source' },
+      SOURCE_FIELD,
       { key: 'color', name: 'Color', type: 'select', options: PALETTE },
       { key: 'fill', name: 'Fill area', type: 'toggle' },
       { key: 'axis', name: 'Show axis', type: 'toggle' },
     ],
-    render(body, w, api) {
-      body.innerHTML = '<div class="chart"><canvas aria-hidden="true"></canvas></div>';
-      const canvas = body.querySelector('canvas');
-      w.$view = new View(canvas);
-      w.$draw = () => {
-        const source = api.engine.get(w.source);
-        if (!source) return;
-        drawStream(w.$view, [{ series: source.history, color: api.chartColor(w.color), wash: w.fill ? api.chartWash(w.color) : null }], {
-          span: 120_000,
-          min: source.min,
-          max: source.max,
-          axis: w.axis,
-        });
+    render(body, w, { engine, onDispose }) {
+      const wrap = el('div', 'chart');
+      const canvas = el('canvas');
+      canvas.setAttribute('aria-hidden', 'true');
+      wrap.append(canvas);
+      body.append(wrap);
+      const draw = () => {
+        const source = engine.get(w.source);
+        if (!source) {
+          view.clear();
+          return;
+        }
+        const line = { series: source.history, color: lineColor(w.color), wash: w.fill ? lineWash(w.color) : null };
+        drawStream(view, [line], { span: CHART_SPAN_MS, min: source.min, max: source.max, axis: w.axis });
       };
-      w.$view.onResize = w.$draw;
-    },
-    update(el, w) {
-      w.$draw?.();
+      const view = new View(canvas, draw);
+      onDispose(() => view.dispose());
+      return draw;
     },
   },
   {
@@ -105,41 +127,28 @@ export const WIDGET_TYPES = [
     icon: 'device_thermostat',
     description: 'Circular progress around a value',
     defaults: { source: '', unit: '', decimals: null, warnAt: null, critAt: null },
-    schema: [
-      { key: 'source', name: 'Source', type: 'source' },
-      { key: 'unit', name: 'Unit', type: 'text', hint: 'Overrides the source unit' },
-      { key: 'decimals', name: 'Decimals', type: 'number', min: 0, max: 3, hint: 'Blank: use the source' },
-      { key: 'warnAt', name: 'Warn above', type: 'number', step: 'any' },
-      { key: 'critAt', name: 'Critical above', type: 'number', step: 'any' },
-    ],
-    render(body) {
-      body.innerHTML = `
-        <div class="ring" data-w-ring data-level="ok">
-          <svg viewBox="0 0 120 120" aria-hidden="true">
-            <circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/>
-            <circle class="ring-fill" cx="60" cy="60" r="52" pathLength="100"/>
-          </svg>
-          <div class="ring-text">
-            <p class="ring-value" data-w-value>–</p>
-            <p class="ring-unit" data-w-unit></p>
-          </div>
-        </div>`;
-    },
-    update(el, w, api) {
-      const source = api.engine.get(w.source);
-      const ring = el.querySelector('[data-w-ring]');
-      const fill = el.querySelector('.ring-fill');
-      const unit = el.querySelector('[data-w-unit]');
-      el.querySelector('[data-w-value]').textContent = api.engine.format(w.source, w.decimals);
-      unit.textContent = w.unit || source?.def.unit || '';
-      if (source) {
-        const ratio = source.max > source.min ? (source.value - source.min) / (source.max - source.min) : 0;
-        fill.style.strokeDasharray = `${Math.max(0, Math.min(100, ratio * 100))} 100`;
-        ring.dataset.level = levelOf(source.value, Number(w.warnAt), Number(w.critAt));
-      } else {
-        fill.style.strokeDasharray = '0 100';
-        ring.dataset.level = 'none';
-      }
+    schema: [SOURCE_FIELD, UNIT_FIELD, DECIMALS_FIELD, WARN_FIELD, CRIT_FIELD],
+    render(body, w, { engine }) {
+      const ring = el('div', 'ring');
+      ring.innerHTML = `
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/>
+          <circle class="ring-fill" cx="60" cy="60" r="52" pathLength="100"/>
+        </svg>`;
+      const fill = ring.querySelector('.ring-fill');
+      const text = el('div', 'ring-text');
+      const value = el('p', 'ring-value', '–');
+      const unit = el('p', 'ring-unit');
+      text.append(value, unit);
+      ring.append(text);
+      body.append(ring);
+      return () => {
+        const source = engine.get(w.source);
+        value.textContent = engine.format(w.source, w.decimals);
+        unit.textContent = unitOf(w, source);
+        fill.style.strokeDasharray = `${(source?.ratio ?? 0) * 100} 100`;
+        ring.dataset.level = levelOf(source, w);
+      };
     },
   },
   {
@@ -149,23 +158,21 @@ export const WIDGET_TYPES = [
     description: 'Material linear progress bar',
     defaults: { source: '', unit: '', showValue: true },
     schema: [
-      { key: 'source', name: 'Source', type: 'source' },
-      { key: 'unit', name: 'Unit', type: 'text', hint: 'Overrides the source unit' },
+      SOURCE_FIELD,
+      UNIT_FIELD,
       { key: 'showValue', name: 'Show value', type: 'toggle' },
     ],
-    render(body) {
-      body.innerHTML = `
-        <p class="meter-value" data-w-value>–</p>
-        <div class="meter" data-w-meter><i></i><b></b></div>`;
-    },
-    update(el, w, api) {
-      const source = api.engine.get(w.source);
-      const valueEl = el.querySelector('[data-w-value]');
-      const meter = el.querySelector('[data-w-meter]');
-      valueEl.textContent = `${api.engine.format(w.source)} ${w.unit || source?.def.unit || ''}`.trim();
-      valueEl.hidden = !w.showValue;
-      const ratio = source && source.max > source.min ? (source.value - source.min) / (source.max - source.min) : 0;
-      meter.style.setProperty('--p', Math.max(0, Math.min(1, ratio)));
+    render(body, w, { engine }) {
+      const value = el('p', 'meter-value', '–');
+      value.hidden = !w.showValue;
+      const meter = el('div', 'meter');
+      meter.append(el('i'), el('b'));
+      body.append(value, meter);
+      return () => {
+        const source = engine.get(w.source);
+        value.textContent = `${engine.format(w.source)} ${unitOf(w, source)}`.trim();
+        meter.style.setProperty('--p', source?.ratio ?? 0);
+      };
     },
   },
   {
@@ -179,27 +186,23 @@ export const WIDGET_TYPES = [
       { key: 'seconds', name: 'Show seconds', type: 'toggle' },
       { key: 'date', name: 'Show date', type: 'toggle' },
       { key: 'style', name: 'Style', type: 'select', options: [
-        { value: 'plain', label: 'Plain' }, { value: 'page', label: 'Panel' },
+        { value: 'plain', label: 'Plain' },
+        { value: 'page', label: 'Panel' },
       ] },
     ],
     render(body, w) {
-      w.$clock = () => {
+      const wrap = el('div', 'clock-body');
+      wrap.dataset.style = w.style || 'page';
+      const time = el('p', 'clock-time');
+      const date = el('p', 'clock-date');
+      date.hidden = !w.date;
+      wrap.append(time, date);
+      body.append(wrap);
+      return () => {
         const now = new Date();
-        const clockEl = body.querySelector('[data-w-time]');
-        const dateEl = body.querySelector('[data-w-date]');
-        clockEl.textContent = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: w.seconds ? '2-digit' : undefined });
-        if (dateEl) dateEl.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+        time.textContent = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: w.seconds ? '2-digit' : undefined });
+        date.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
       };
-      body.innerHTML = `<div class="clock-body" data-w-style="${w.style || 'page'}">
-        <p class="clock-time" data-w-time></p>
-        <p class="clock-date" data-w-date hidden></p>
-      </div>`;
-      const dateEl = body.querySelector('[data-w-date]');
-      dateEl.hidden = !w.date;
-      w.$clock();
-    },
-    update(el, w) {
-      w.$clock?.();
     },
   },
   {
@@ -208,14 +211,10 @@ export const WIDGET_TYPES = [
     icon: 'sticky_note_2',
     description: 'Free text on the board',
     defaults: { text: 'Write anything here.\nUse the editor to change it.' },
-    schema: [
-      { key: 'text', name: 'Text', type: 'textarea' },
-    ],
+    schema: [{ key: 'text', name: 'Text', type: 'textarea' }],
     render(body, w) {
-      body.innerHTML = `<div class="note-body"></div>`;
-      body.querySelector('.note-body').textContent = w.text ?? '';
+      body.append(el('div', 'note-body', w.text ?? ''));
     },
-    update() {},
   },
   {
     id: 'links',
@@ -223,7 +222,7 @@ export const WIDGET_TYPES = [
     icon: 'apps',
     description: 'A grid of shortcut tiles',
     defaults: { items: [
-      { label: 'GitHub', icon: 'github', url: 'https://github.com' },
+      { label: 'GitHub', icon: 'commit', url: 'https://github.com' },
       { label: 'Docs', icon: 'terminal', url: 'https://developer.mozilla.org' },
       { label: 'Status', icon: 'check_circle', url: 'https://www.githubstatus.com' },
     ] },
@@ -235,20 +234,17 @@ export const WIDGET_TYPES = [
       ] },
     ],
     render(body, w) {
-      body.innerHTML = '<div class="link-cells"></div>';
-      const cells = body.querySelector('.link-cells');
-      for (const item of w.items ?? []) {
-        const link = document.createElement('a');
-        link.className = 'link-cell';
-        link.href = item.url || '#';
+      const cells = el('div', 'link-cells');
+      for (const item of itemsOf(w)) {
+        const link = el('a', 'link-cell');
+        link.href = safeHref(item.url);
         link.target = '_blank';
         link.rel = 'noreferrer';
-        link.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-${item.icon || 'link'}"/></svg><span></span>`;
-        link.querySelector('span').textContent = item.label ?? '';
+        link.append(icon(item.icon || 'link'), el('span', '', item.label ?? ''));
         cells.append(link);
       }
+      body.append(cells);
     },
-    update() {},
   },
   {
     id: 'list',
@@ -267,20 +263,16 @@ export const WIDGET_TYPES = [
       ] },
     ],
     render(body, w) {
-      body.innerHTML = '<dl class="list-rows"></dl>';
-      const rows = body.querySelector('.list-rows');
-      for (const item of w.items ?? []) {
-        const row = document.createElement('div');
-        const dt = document.createElement('dt');
-        const dd = document.createElement('dd');
-        dt.textContent = item.key ?? '';
-        dd.textContent = item.value ?? '';
-        row.append(dt, dd);
+      const rows = el('dl', 'list-rows');
+      for (const item of itemsOf(w)) {
+        const row = el('div');
+        row.append(el('dt', '', item.key ?? ''), el('dd', '', item.value ?? ''));
         rows.append(row);
       }
+      body.append(rows);
     },
-    update() {},
   },
 ];
 
-export const TYPES = Object.fromEntries(WIDGET_TYPES.map((type) => [type.id, type]));
+const TYPES = new Map(WIDGET_TYPES.map((type) => [type.id, type]));
+export const widgetType = (id) => TYPES.get(id) ?? null;
