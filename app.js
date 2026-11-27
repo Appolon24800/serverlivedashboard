@@ -1227,8 +1227,7 @@ function resumeRotation() {
   stopRotation();
   if (document.hidden) return;
   const limitPages = currentPage === HUB_PAGE ? hubLimitPages.length : 0;
-  const appPages = currentPage === STORAGE_PAGE ? appGroups : 0;
-  const dwell = currentPage === HOME_PAGE ? CONFIG.pageMs.home : Math.max(CONFIG.pageMs.other, limitPages * HUB_LIMIT_PAGE_MS, appPages * 5500);
+  const dwell = currentPage === HOME_PAGE ? CONFIG.pageMs.home : Math.max(CONFIG.pageMs.other, limitPages * HUB_LIMIT_PAGE_MS);
   if (!holdingAlert) pageTimer = setTimeout(() => navigate(nextPage()), dwell);
   schedulePageScroll(pageEls[currentPage], dwell);
   if (currentPage === HOME_PAGE && state.usage.length > 1) {
@@ -1240,7 +1239,7 @@ function resumeRotation() {
       if (appGroups <= 1) return;
       appGroup = (appGroup + 1) % appGroups;
       renderAppInventory();
-    }, Math.min(8000, dwell / Math.max(1, appPages)));
+    }, 8000);
   } else if (currentPage === MARKETS_PAGE) {
     detailTimer = setInterval(rotateMarkets, CONFIG.marketRotationMs);
   } else if (currentPage === TODAY_PAGE) {
@@ -1468,7 +1467,6 @@ function renderHubChart({ days, groups, dailyTotals }, range) {
   });
 
   const bars = el('div', 'hub-bars');
-  bars.dataset.interval = days.length <= 14 ? 'short' : 'long';
   days.forEach((day, index) => {
     const bar = el('div', 'hub-bar');
     bar.style.height = `${(dailyTotals[index] / max) * 100}%`;
@@ -1486,9 +1484,7 @@ function renderHubChart({ days, groups, dailyTotals }, range) {
   plot.append(bars);
 
   const dates = el('div', 'hub-x');
-  dates.dataset.days = days.length;
-  const labels = days.length === 7 ? days : [days[0], days[Math.floor((days.length - 1) / 2)], days.at(-1)];
-  labels.forEach((day) => {
+  [days[0], days[Math.floor((days.length - 1) / 2)], days[days.length - 1]].forEach((day) => {
     dates.append(el('span', '', hubDayLabel.format(new Date(`${day}T00:00:00Z`))));
   });
   chart.replaceChildren(axis, plot, dates);
@@ -1602,21 +1598,15 @@ function buildQuote(item) {
   emblem.alt = '';
   emblem.decoding = 'async';
   emblem.src = `assets/icons/${QUOTE_ICONS[item.id] ?? 'timeline'}.svg`;
+  top.append(el('p', 'quote-name', item.name), el('small', 'quote-ticker', item.id));
   const closed = el('span', 'quote-closed', 'Closed');
-  const meta = el('div', 'quote-meta');
-  meta.append(el('small', 'quote-ticker', item.id), closed);
-  top.append(el('p', 'quote-name', item.name), meta);
   const head = el('div', 'quote-head');
-  head.append(emblem, top);
+  head.append(top, closed);
   const price = el('p', 'quote-price');
   const change = el('p', 'quote-change');
   const changeIcon = icon('arrow_drop_up');
   const changeText = el('span');
   change.append(changeIcon, changeText);
-  const values = el('div', 'quote-values');
-  values.append(price, change);
-  const summary = el('div', 'quote-summary');
-  summary.append(head, values);
   const spark = document.createElementNS(NS, 'svg');
   spark.setAttribute('class', 'spark');
   spark.setAttribute('viewBox', '0 0 100 32');
@@ -1627,7 +1617,7 @@ function buildQuote(item) {
   base.setAttribute('x2', '100');
   const line = document.createElementNS(NS, 'path');
   spark.append(base, line);
-  root.append(summary, spark);
+  root.append(emblem, head, price, change, spark);
   $('quotes').append(root);
   return { root, closed, price, changeIcon, changeText, base, line };
 }
