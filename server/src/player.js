@@ -1,5 +1,7 @@
 const PLAYING_FRESH_MS = 30_000;
 const DESKTOP_TTL_MS = 300_000;
+/* A reported position this far from the one the dashboard extrapolates means a seek. */
+const SEEK_TOLERANCE_S = 2;
 
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -49,7 +51,15 @@ export function createPlayer({ publish, now = () => Date.now() } = {}) {
       return shape('navidrome', navidrome, num(navidrome.at) ?? now(), true);
     }
     if (d && !d.report.stopped) return shape('desktop', d.report, d.at, false);
+    if (navidrome) return shape('navidrome', navidrome, num(navidrome.at) ?? now(), false);
     return null;
+  }
+
+  /* The dashboard advances a playing position by itself, so only a jump needs a new publish. */
+  function seeked(a, b) {
+    if (a.position === null || b.position === null) return a.position !== b.position;
+    const expected = a.position + (a.playing ? (b.at - a.at) / 1000 : 0);
+    return Math.abs(b.position - expected) > SEEK_TOLERANCE_S;
   }
 
   function meaningful(a, b) {
@@ -62,7 +72,8 @@ export function createPlayer({ publish, now = () => Date.now() } = {}) {
       a.album !== b.album ||
       a.duration !== b.duration ||
       a.playing !== b.playing ||
-      a.artUrl !== b.artUrl
+      a.artUrl !== b.artUrl ||
+      seeked(a, b)
     );
   }
 

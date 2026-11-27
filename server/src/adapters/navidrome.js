@@ -42,6 +42,22 @@ function create(ctx) {
     return artUrl;
   }
 
+  /* positionMs comes from playbackReport and already includes the time since the client's last report. */
+  function reportedPosition(entry) {
+    if (typeof entry.positionMs !== 'number' || !Number.isFinite(entry.positionMs)) return null;
+    const position = Math.max(0, entry.positionMs / 1000);
+    return entry.duration != null ? Math.min(entry.duration, position) : position;
+  }
+
+  /* Older clients only give minutesAgo, so the position is estimated from when the song was first seen. */
+  function estimatedPosition(entry, now) {
+    if (!firstSeen.has(entry.id)) {
+      firstSeen.set(entry.id, now - (entry.minutesAgo || 0) * 60000);
+    }
+    const elapsed = Math.max(0, Math.round((now - firstSeen.get(entry.id)) / 1000));
+    return entry.duration != null ? Math.min(entry.duration, elapsed) : elapsed;
+  }
+
   async function poll() {
     const salt = crypto.randomBytes(6).toString('hex');
     const ctrl = new AbortController();
@@ -58,8 +74,9 @@ function create(ctx) {
     if (!sub || sub.status === 'failed') throw new Error('subsonic request rejected');
     let entries = (sub.nowPlaying && sub.nowPlaying.entry) || [];
     if (!Array.isArray(entries)) entries = entries ? [entries] : [];
-    /* Navidrome reports every listener; the dashboard only shows this account. */
-    entries = entries.filter((item) => !item.username || item.username.toLowerCase() === user.toLowerCase());
+    /* Navidrome reports every listener; the dashboard only shows this account.
+       Clients with the OpenSubsonic playbackReport extension also send a state; stopped ones are skipped. */
+    entries = entries.filter((item) => (!item.username || item.username.toLowerCase() === user.toLowerCase()) && item.state !== 'stopped');
     const now = Date.now();
     if (!entries.length) {
       firstSeen.clear();
@@ -68,12 +85,8 @@ function create(ctx) {
     }
     const live = new Set(entries.map((e) => e.id));
     for (const id of firstSeen.keys()) if (!live.has(id)) firstSeen.delete(id);
-    const entry = entries[0];
-    if (!firstSeen.has(entry.id)) {
-      firstSeen.set(entry.id, now - (entry.minutesAgo || 0) * 60000);
-    }
-    const elapsed = Math.max(0, Math.round((now - firstSeen.get(entry.id)) / 1000));
-    const position = entry.duration != null ? Math.min(entry.duration, elapsed) : elapsed;
+    const entry = entries.find((item) => item.state === 'playing') || entries[0];
+    const position = reportedPosition(entry) ?? estimatedPosition(entry, now);
     const artUrl = await coverArt(entry, salt);
     ctx.player.setNavidrome({
       source: 'navidrome',
@@ -83,7 +96,7 @@ function create(ctx) {
       duration: entry.duration != null ? entry.duration : null,
       position,
       at: now,
-      playing: true,
+      playing: entry.state ? entry.state === 'playing' : true,
       artUrl,
     });
   }

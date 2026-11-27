@@ -123,6 +123,28 @@ test('jellyfin http failure reports error without token, keeps old value', async
   await new Promise((r) => server.close(r));
 });
 
+test('jellyfin dates the position by the last playback check-in', async () => {
+  const checkIn = Date.now() - 8000;
+  const sessions = [
+    session({ LastPlaybackCheckIn: new Date(checkIn).toISOString() }),
+    session({ Id: 's3', LastPlaybackCheckIn: '0001-01-01T00:00:00.0000000Z' }),
+  ];
+  const server = jsonServer({ '/Sessions': () => sessions });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const ctx = makeCtx({
+    JELLYFIN_URL: 'http://127.0.0.1:' + server.address().port,
+    JELLYFIN_API_KEY: 'k',
+  }, { intervals: { streams: 60 } });
+  const adapter = create(ctx);
+  adapter.start();
+  assert.ok(await waitFor(() => lastPub(ctx, 'streams')?.length === 2));
+  const [recent, unset] = lastPub(ctx, 'streams');
+  assert.equal(recent.at, checkIn, 'a recent check-in dates the position');
+  assert.ok(Date.now() - unset.at < 1000, 'an unset check-in falls back to the poll time');
+  adapter.stop();
+  await new Promise((r) => server.close(r));
+});
+
 test('jellyfin unconfigured without env', () => {
   const ctx = makeCtx({ JELLYFIN_URL: 'http://x' });
   const adapter = create(ctx);

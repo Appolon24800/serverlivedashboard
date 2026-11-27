@@ -16,6 +16,8 @@ export function createState() {
     recent: [],
     freebox: null,
     usage: [],
+    hub: { subscriptions: [] },
+    hubHistory: null,
     markets: [],
     weather: null,
     duolingo: null,

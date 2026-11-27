@@ -17,11 +17,20 @@ The dashboard runs hands-free, with no touch controls. Home shows for 60 seconds
 - **Activity:** contribution calendar and pull requests
 - **Markets:** Bitcoin, Litecoin and Polygon, plus Google, Microsoft, TSMC, Nvidia, Anthropic and Meta — three at a time with colored brand icons (stocks) or monochrome marks (crypto), cycling every 15 seconds, next to the CS2 update card
 - **Today:** weather at 114 Traverse Le Méée, Marseille 8e — current conditions and a five-day forecast with rain chances
+- **AI Hub:** remaining limits and daily token usage from T3 Code.
 - **3D printer:** Bambu Lab print model, layers left, speed and ETA, when a print is running
 
 Set `DUOLINGO_USERNAME` in the backend environment to show a public Duolingo profile's streak on the Today page. Set `DUOLINGO_FRIENDS` to a comma-separated list of public Duolingo usernames to show their streaks under Friends. Each flame turns orange once that streak includes today. The widget checks every minute and uses `DUOLINGO_TIMEZONE` for all profiles. The time zone defaults to `Europe/Paris`.
 
 The AI usage cards show how much of each window is left, not how much is used.
+
+## AI Hub
+
+AI Hub reads provider limits and 90 days of session usage through T3 Code's read-only connection. Configure `T3USAGE_URL` and `T3USAGE_TOKEN`. The token needs `orchestration:read` for limits and `diagnostics:read` for token history. `T3USAGE_TIMEZONE` defaults to `Europe/Paris`.
+
+The dashboard subscribes to the connected environment's configured usage-limit sources, including proxy hubs and HTTP quota feeds. For a window shared by several accounts, AI Hub shows the average remaining percentage and the earliest reset.
+
+AI Hub groups a provider's limit windows on one card above the daily token chart. It shows up to four cards at a time and cycles through extras during the same visit. The usage range advances through 7, 14, 30 and 90 days on successive visits. The backend retains the last reading while the desktop is offline. History permission failures leave provider limits visible and identify the missing scope.
 
 Charts play through a small buffer behind live data at a steady speed, so uneven delivery never makes the lines stutter.
 

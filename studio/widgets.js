@@ -200,7 +200,9 @@ export const WIDGET_TYPES = [
       body.append(wrap);
       return () => {
         const now = new Date();
-        time.textContent = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: w.seconds ? '2-digit' : undefined });
+        time.textContent = now.toLocaleTimeString(undefined, {
+          hour: '2-digit', minute: '2-digit', second: w.seconds ? '2-digit' : undefined, hourCycle: 'h23',
+        });
         date.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
       };
     },

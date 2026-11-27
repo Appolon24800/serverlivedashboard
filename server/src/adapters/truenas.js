@@ -10,6 +10,10 @@ const APP_STATES = {
   STOPPED: 'stopped',
 };
 const RPC_TIMEOUT = 15000;
+/* app.stats arrives every ~2.3 s. CPU and network are smoothed so the busiest list does not jump. */
+const STATS_SMOOTH_MS = 15000;
+const STATS_PUBLISH_MS = 5000;
+const STATS_STALE_MS = 30000;
 
 function create(ctx) {
   const env = ctx.env || {};
@@ -131,6 +135,60 @@ function create(ctx) {
     ctx.publish('pools', out);
   }
 
+  /* Live per-app usage from the app.stats event: cpu is a percent of the whole host, network is bytes per second. */
+  const stats = new Map();
+  let lastApps = null;
+  let lastStatsPublish = 0;
+  let usageShown = false;
+
+  function smooth(previous, value, weight) {
+    return previous === null || previous === undefined ? value : previous + (value - previous) * weight;
+  }
+
+  function onStats(rows, now = Date.now()) {
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) {
+      if (!row || typeof row.app_name !== 'string') continue;
+      const old = stats.get(row.app_name);
+      const weight = old ? 1 - Math.exp(-(now - old.at) / STATS_SMOOTH_MS) : 1;
+      const networks = Array.isArray(row.networks) ? row.networks : [];
+      const sum = (key) => networks.reduce((total, n) => total + (Number(n[key]) || 0), 0);
+      stats.set(row.app_name, {
+        at: now,
+        cpu: smooth(old?.cpu, Number(row.cpu_usage) || 0, weight),
+        memory: Number(row.memory) || 0,
+        rx: smooth(old?.rx, sum('rx_bytes'), weight),
+        tx: smooth(old?.tx, sum('tx_bytes'), weight),
+      });
+    }
+    if (lastApps && (!usageShown || now - lastStatsPublish >= STATS_PUBLISH_MS)) publishApps(now);
+  }
+
+  function withStats(app, now) {
+    const s = stats.get(app.name);
+    const live = s && app.state === 'running' && now - s.at <= STATS_STALE_MS;
+    return {
+      ...app,
+      cpu: live ? Math.round(s.cpu * 100) / 100 : null,
+      memory: live ? s.memory : null,
+      rx: live ? Math.round(s.rx) : null,
+      tx: live ? Math.round(s.tx) : null,
+    };
+  }
+
+  function publishApps(now = Date.now()) {
+    lastStatsPublish = now;
+    usageShown = stats.size > 0;
+    ctx.publish('apps', lastApps.map((app) => withStats(app, now)));
+  }
+
+  /* Read-only keys may lack the event; apps then publish without usage. */
+  async function subscribeStats() {
+    try {
+      await rpc('core.subscribe', ['app.stats']);
+    } catch { /* usage stays null */ }
+  }
+
   /* Icons come from the app registry; each URL is fetched once and served from the art cache. */
   const iconCache = new Map();
 
@@ -150,14 +208,15 @@ function create(ctx) {
 
   async function pollApps() {
     const apps = await rpc('app.query', []);
-    const out = await Promise.all(apps
+    lastApps = await Promise.all(apps
       .filter((a) => !ignore.has(a.name))
       .map(async (a) => ({
         name: a.name,
         state: APP_STATES[a.state] || 'stopped',
         icon: await appIcon(a.metadata?.icon),
+        update: Boolean(a.upgrade_available || a.image_updates_available),
       })));
-    ctx.publish('apps', out);
+    publishApps();
   }
 
   async function pollT3code() {
@@ -232,6 +291,7 @@ function create(ctx) {
         gotAuth = true;
         connectFailures = 0;
         startPolls();
+        subscribeStats();
       } catch (e) {
         ctx.report(false, 'truenas auth failed');
         try { ws.close(); } catch {}
@@ -241,9 +301,11 @@ function create(ctx) {
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
       if (msg && msg.id != null) settled(msg.id, msg.error == null, msg.result);
+      else if (msg?.method === 'collection_update' && msg.params?.collection === 'app.stats') onStats(msg.params.fields);
     });
     ws.addEventListener('close', () => {
       flushPending();
+      stats.clear();
       clearPolls();
       pollTimersStarted = false;
       if (stopped) return;

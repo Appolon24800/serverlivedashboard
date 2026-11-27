@@ -89,6 +89,35 @@ test('navidrome clears player when empty and tracks first-seen per song', async 
   await new Promise((r) => server.close(r));
 });
 
+test('navidrome uses the reported position and state from playbackReport', async () => {
+  let entries = [entry({ minutesAgo: 1, state: 'playing', positionMs: 101511, duration: 202 })];
+  const server = jsonServer({
+    '/rest/getNowPlaying.view': () => ({ 'subsonic-response': { status: 'ok', nowPlaying: { entry: entries } } }),
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const ctx = makeCtx({
+    NAVIDROME_URL: 'http://127.0.0.1:' + server.address().port,
+    NAVIDROME_USER: 'u',
+    NAVIDROME_PASSWORD: 'p',
+  }, { intervals: { poll: 60 } });
+  const adapter = create(ctx);
+  adapter.start();
+  assert.ok(await waitFor(() => ctx.playerCalls.length > 0));
+  assert.equal(ctx.playerCalls[0].position, 101.511, 'positionMs wins over minutesAgo');
+  assert.equal(ctx.playerCalls[0].playing, true);
+  entries = [entry({ state: 'paused', positionMs: 30000 })];
+  assert.ok(await waitFor(() => {
+    const last = ctx.playerCalls[ctx.playerCalls.length - 1];
+    return last && last.playing === false && last.position === 30;
+  }), 'paused state and position follow the report');
+  entries = [entry({ id: 'other', state: 'paused', positionMs: 5000 }), entry({ id: 'song-2', title: 'Track B', state: 'playing', positionMs: 7000 })];
+  assert.ok(await waitFor(() => ctx.playerCalls[ctx.playerCalls.length - 1]?.title === 'Track B'), 'a playing entry wins over a paused one');
+  entries = [entry({ state: 'stopped', positionMs: 0 })];
+  assert.ok(await waitFor(() => ctx.playerCalls[ctx.playerCalls.length - 1] === null), 'stopped entries clear the player');
+  adapter.stop();
+  await new Promise((r) => server.close(r));
+});
+
 test('navidrome errors carry no credentials and keep player value', async () => {
   let status = 200;
   const server = jsonServer({

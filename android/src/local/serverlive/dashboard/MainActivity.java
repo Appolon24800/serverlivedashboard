@@ -35,8 +35,7 @@ public class MainActivity extends Activity {
     /* The dashboard API on the NAS, the only network host this app talks to. */
     static final String API_ORIGIN = "http://192.168.1.39:30874";
     private static final int SURFACE = 0xff1e100e;
-    /* Keeps the drain low while the screen is on from a 500 mA USB port. */
-    private static final float SCREEN_BRIGHTNESS = 96f / 255f;
+    private static final float SCREEN_BRIGHTNESS = 1f;
 
     private WebView webView;
 

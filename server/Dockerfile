@@ -12,8 +12,9 @@ COPY server/package.json ./
 COPY server/src ./src
 COPY server/tools ./tools
 
-COPY index.html styles.css manifest.json sw.js app.js live.js data.js ./web/
+COPY index.html theme.css styles.css manifest.json sw.js app.js live.js data.js ./web/
 COPY assets ./web/assets
+COPY studio ./web/studio
 
 USER app
 EXPOSE 8742

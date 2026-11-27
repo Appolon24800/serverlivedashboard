@@ -1,0 +1,70 @@
+@font-face {
+  font-family: "Roboto";
+  src: url("assets/fonts/roboto-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Material 3 dark color roles based on the red seed #c62828. */
+:root {
+  color-scheme: dark;
+  --md-surface: #1e100e;
+  --md-surface-container-low: #271816;
+  --md-surface-container: #30201e;
+  --md-surface-container-high: #362624;
+  --md-surface-container-highest: #493332;
+  --md-on-surface: #f9dcd9;
+  --md-on-surface-variant: #dfbfbc;
+  --md-outline: #a78a87;
+  --md-outline-variant: #58413f;
+  --md-primary: #ffb4ac;
+  --md-on-primary: #690007;
+  --md-primary-container: #93000e;
+  --md-on-primary-container: #ffdad6;
+  --md-secondary-container: #663c2a;
+  --md-on-secondary-container: #ffdbcd;
+  --md-tertiary-container: #693c10;
+  --md-on-tertiary-container: #ffdcc2;
+
+  --good: #96d866;
+  --warn: #ffcf40;
+  --crit: #ff544d;
+  --on-crit: #2d0001;
+
+  --chart-1: #ff9d93;
+  --chart-2: #a9acff;
+  --shape-full: 999px;
+  --shape-xl: 1.75rem;
+  --shape-lg: 1rem;
+  --shape-md: .75rem;
+  --shape-sm: .5rem;
+  --shape-xs: .25rem;
+  --emphasized: cubic-bezier(.2, 0, 0, 1);
+}
+
+html { background: var(--md-surface); }
+
+body {
+  margin: 0;
+  color: var(--md-on-surface);
+  background: var(--md-surface);
+  font: 1rem/1.3 "Roboto", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+[hidden] { display: none !important; }
+.ic { flex: none; width: 1.5rem; height: 1.5rem; fill: currentColor; }
+:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; }
+
+.brand-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.875rem;
+  height: 2.875rem;
+  border-radius: var(--shape-lg);
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}

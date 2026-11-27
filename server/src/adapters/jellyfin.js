@@ -1,6 +1,13 @@
 'use strict';
 
 const TICKS_PER_SECOND = 1e7;
+const CHECK_IN_MAX_AGE_MS = 120_000;
+
+/* PositionTicks is the position at the client's last progress report, so it is dated by that report. */
+function reportedAt(session, now) {
+  const at = Date.parse(session.LastPlaybackCheckIn);
+  return Number.isFinite(at) && at <= now && now - at <= CHECK_IN_MAX_AGE_MS ? at : now;
+}
 
 function create(ctx) {
   const env = ctx.env || {};
@@ -48,7 +55,7 @@ function create(ctx) {
       paused: Boolean(play.IsPaused),
       duration: item.RunTimeTicks != null ? item.RunTimeTicks / TICKS_PER_SECOND : null,
       position: play.PositionTicks != null ? play.PositionTicks / TICKS_PER_SECOND : null,
-      at: Date.now(),
+      at: reportedAt(s, Date.now()),
       artUrl: null,
     };
   }

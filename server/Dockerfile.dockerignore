@@ -3,6 +3,7 @@
 !server/src
 !server/tools
 !index.html
+!theme.css
 !styles.css
 !manifest.json
 !sw.js
@@ -10,3 +11,4 @@
 !live.js
 !data.js
 !assets
+!studio

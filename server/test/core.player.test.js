@@ -78,9 +78,10 @@ test('stopped report clears the desktop state', () => {
 test('publishes only on meaningful change', () => {
   const { player, playerEvents, advance } = makePlayer();
   player.setDesktop(desktop());
+  advance(10_000);
   player.setDesktop(desktop({ position: 20 }));
-  assert.equal(playerEvents().length, 1, 'position-only change does not republish');
-  player.setDesktop(desktop({ playing: false }));
+  assert.equal(playerEvents().length, 1, 'position that follows playback does not republish');
+  player.setDesktop(desktop({ playing: false, position: 20 }));
   assert.equal(playerEvents().length, 2, 'playing change republishes');
   player.setNavidrome(nav());
   advance(6 * 60 * 1000);
@@ -89,6 +90,33 @@ test('publishes only on meaningful change', () => {
   assert.equal(events.length, 4, 'navidrome takeover and new desktop both publish');
   assert.equal(events[2].source, 'navidrome');
   assert.equal(events[3].source, 'desktop');
+});
+
+test('a seek republishes the new position', () => {
+  const { player, playerEvents, advance } = makePlayer();
+  player.setDesktop(desktop({ position: 10 }));
+  advance(5_000);
+  player.setDesktop(desktop({ position: 90 }));
+  assert.equal(playerEvents().length, 2, 'forward seek republishes');
+  assert.equal(playerEvents()[1].position, 90);
+  advance(1_000);
+  player.setDesktop(desktop({ position: 30 }));
+  assert.equal(playerEvents().length, 3, 'backward seek republishes');
+  player.setDesktop(desktop({ playing: false, position: 30 }));
+  advance(60_000);
+  player.setDesktop(desktop({ playing: false, position: 30 }));
+  assert.equal(playerEvents().length, 4, 'a paused position does not drift');
+});
+
+test('paused navidrome is shown when nothing plays', () => {
+  const { player } = makePlayer();
+  player.setNavidrome(nav({ playing: false, position: 42 }));
+  const v = player.get();
+  assert.equal(v.source, 'navidrome');
+  assert.equal(v.playing, false);
+  assert.equal(v.position, 42);
+  player.setDesktop(desktop({ playing: false }));
+  assert.equal(player.get().source, 'desktop', 'paused desktop ranks above paused navidrome');
 });
 
 test('published shape matches the contract', () => {

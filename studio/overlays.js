@@ -6,6 +6,8 @@ const TOAST_MS = 2200;
 let statusTimer = 0;
 let toastTimer = 0;
 let settleConfirm = null;
+let activeOverlay = null;
+let returnFocus = null;
 
 export function flashStatus(text, state) {
   const status = $('status');
@@ -26,33 +28,50 @@ export function toast(text) {
 
 export function closeOverlays() {
   settleConfirm?.(false);
+  if (!activeOverlay) return;
   document.querySelectorAll('.sheet.on').forEach((sheet) => sheet.classList.remove('on'));
   $('scrim').classList.remove('on');
   $('add-dialog').hidden = true;
+  $('studio-app').inert = false;
+  activeOverlay = null;
+  (returnFocus?.isConnected ? returnFocus : $('btn-edit')).focus();
+  returnFocus = null;
+}
+
+function showOverlay(id, show) {
+  const previousFocus = activeOverlay ? returnFocus : document.activeElement;
+  closeOverlays();
+  activeOverlay = $(id);
+  returnFocus = previousFocus;
+  show(activeOverlay);
+  $('scrim').classList.add('on');
+  $('studio-app').inert = true;
+  activeOverlay.querySelector('[data-close]').focus();
 }
 
 export function openSheet(id) {
-  closeOverlays();
-  $(id).classList.add('on');
-  $('scrim').classList.add('on');
+  showOverlay(id, (sheet) => sheet.classList.add('on'));
 }
 
 export function openDialog(id) {
-  closeOverlays();
-  $(id).hidden = false;
-  $('scrim').classList.add('on');
+  showOverlay(id, (dialog) => { dialog.hidden = false; });
 }
 
 /* Opens above whatever is showing, and resolves false if it gets dismissed. */
 export function confirmDialog(message, confirmLabel = 'Confirm') {
   settleConfirm?.(false);
+  const previousFocus = document.activeElement;
   $('confirm-message').textContent = message;
   $('confirm-ok').textContent = confirmLabel;
   $('confirm').hidden = false;
+  if (activeOverlay) activeOverlay.inert = true;
+  $('confirm-cancel').focus();
   return new Promise((resolve) => {
     settleConfirm = (result) => {
       settleConfirm = null;
       $('confirm').hidden = true;
+      if (activeOverlay) activeOverlay.inert = false;
+      previousFocus?.focus();
       resolve(result);
     };
   });
@@ -67,6 +86,8 @@ export function initOverlays() {
   };
   document.querySelectorAll('[data-close]').forEach((node) => { node.onclick = closeOverlays; });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeOverlays();
+    if (event.key !== 'Escape') return;
+    if (settleConfirm) settleConfirm(false);
+    else closeOverlays();
   });
 }

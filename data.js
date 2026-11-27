@@ -3,7 +3,7 @@
  *
  * It follows the same topics as the Docker backend in server/:
  *   snapshot()     -> { history, system, pools, apps, t3code, player, streams, recent, freebox, usage,
- *                       markets, weather, duolingo, cs2, printer, commits, git }
+ *                       hub, hubHistory, markets, weather, duolingo, cs2, printer, commits, git }
  *   subscribe(fn)  -> unsubscribe; fn(topic, data) runs on every update
  *   start() / stop()
  *
@@ -165,7 +165,13 @@ export function createSyntheticSource() {
     { name: 'VM', used: 0.04, total: 0.46, health: 'ONLINE' },
     { name: 'boot-pool', used: 0.03, total: 0.22, health: 'ONLINE' },
   ];
-  const apps = APP_NAMES.map((name) => ({ name, state: 'running', icon: null }));
+  /* A few apps do most of the work, like on the real server. */
+  const BUSY_APPS = { qbittorrent: [1.2, 490e6, 4e6], jellyfin: [0.8, 1.1e9, 1.5e6], immich: [0.4, 1.25e9, 3e4], 'perseus-api': [0.3, 210e6, 9e4], vaultwarden: [0.2, 60e6, 2e3] };
+  const apps = APP_NAMES.map((name, index) => {
+    const [cpu, memory, rate] = BUSY_APPS[name] ?? [0.02 + (index % 5) * 0.015, 40e6 + (index % 7) * 35e6, 200 + (index % 4) * 400];
+    return { name, state: 'running', icon: null, update: name === 'immich' || name === 'gitea', cpu, memory, rx: rate * 0.3, tx: rate * 0.7 };
+  });
+  const appBase = apps.map((app) => ({ cpu: app.cpu, rx: app.rx, tx: app.tx }));
   const t3code = { name: 'UbuntuVM', vmState: 'running', online: true, latencyMs: 4, checkedAt: boot };
 
   const playerMode = params.get('player');
@@ -203,26 +209,46 @@ export function createSyntheticSource() {
     at: boot,
   };
 
-  const usage = [
-    {
-      id: 'claude',
-      name: 'Claude',
-      plan: 'Subscription',
-      windows: [
-        { label: '5-hour window', used: 64, resetsAt: boot + 2 * HOUR + 14 * MINUTE, period: 5 * HOUR },
-        { label: 'Weekly', used: 38, resetsAt: boot + 3 * DAY + 6 * HOUR, period: 7 * DAY },
-      ],
-    },
-    {
-      id: 'glm',
-      name: 'GLM',
-      plan: 'Coding plan',
-      windows: [
-        { label: '5-hour window', used: 31, resetsAt: boot + 3 * HOUR + 41 * MINUTE, period: 5 * HOUR },
-        { label: 'Monthly', used: 52, resetsAt: boot + 12 * DAY, period: 30 * DAY },
-      ],
-    },
-  ];
+  /* The hub shows the providers T3 Code knows, and Home's AI usage cards share their windows. */
+  const hub = {
+    history: 'ok',
+    names: { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' },
+    subscriptions: [
+      {
+        id: 'claude', provider: 'Anthropic', name: 'Claude', plan: 'Claude Pro Subscription',
+        windows: [
+          { id: 'five_hour', label: 'Session', used: 64, resetsAt: boot + 2 * HOUR + 14 * MINUTE, period: 5 * HOUR },
+          { id: 'seven_day', label: 'Weekly', used: 38, resetsAt: boot + 3 * DAY + 6 * HOUR, period: 7 * DAY },
+        ],
+      },
+      {
+        id: 'codex', provider: 'OpenAI', name: 'Codex', plan: 'ChatGPT Plus',
+        windows: [
+          { id: 'primary', label: '5 hours', used: 31, resetsAt: boot + 3 * HOUR + 41 * MINUTE, period: 5 * HOUR },
+          { id: 'secondary', label: 'Weekly', used: 52, resetsAt: boot + 4 * DAY, period: 7 * DAY },
+        ],
+      },
+      { id: 'opencode', provider: null, name: 'OpenCode', plan: null, windows: [] },
+    ],
+  };
+  const usage = hub.subscriptions.filter((subscription) => subscription.windows.length).map(({ id, name, windows }) => ({ id, name, windows }));
+
+  /* Rows are [day, provider, model, input, cached, cache writes, output, price, requests without a price].
+     Pi is used too rarely for a card, so the chart groups it with whatever else has none. */
+  const hubDays = Array.from({ length: 90 }, (_, index) => new Date(boot - (89 - index) * DAY).toISOString().slice(0, 10));
+  const demoUsage = [['claude', 'claude-sonnet-5-5', 46e6, 0.46], ['codex', 'gpt-6.2-sol', 31e6, 0.26], ['opencode', 'zai-org/GLM-5.3', 58e6, 0.33]];
+  const hubHistory = {
+    days: hubDays,
+    rows: hubDays.flatMap((_, day) => demoUsage.map(([id, model, total, pricePerMillion], series) => {
+      const wave = 1 + Math.sin(day / (3 + series) + series * 2) * 0.6;
+      const tokens = Math.round(wave * total);
+      const output = Math.round(tokens * 0.02);
+      const input = Math.round(tokens * 0.06);
+      const write = id === 'claude' ? Math.round(tokens * 0.04) : 0;
+      const unpriced = id === 'opencode' && day % 5 === 0 ? 3 : 0;
+      return [day, id, model, input, tokens - input - write - output, write, output, Math.round((tokens / 1e6) * pricePerMillion * 100) / 100, unpriced];
+    }).concat(day % 9 === 0 ? [[day, 'pi', 'zai/glm-5.3', 1200, 20000, 0, 600, 0.01, 0]] : [])),
+  };
 
   const sparkRandom = seededRandom(730);
   const quote = (id, name, kind, price, change, open) => {
@@ -321,15 +347,18 @@ export function createSyntheticSource() {
 
   function tickUsage() {
     const now = Date.now();
-    usage.forEach((provider) => {
-      provider.windows.forEach((window) => {
+    hub.subscriptions.forEach((subscription) => {
+      subscription.checkedAt = now;
+      subscription.windows.forEach((window) => {
         window.used = clamp(window.used + Math.random() * 0.25, 0, 100);
+        if (window.count) window.count = { ...window.count, used: Math.min(window.count.total, Math.round((window.count.total * window.used) / 100)) };
         if (now >= window.resetsAt) {
           window.used = 0;
           window.resetsAt = now + window.period;
         }
       });
     });
+    emit('hub', clone(hub));
     emit('usage', clone(usage));
   }
 
@@ -360,6 +389,17 @@ export function createSyntheticSource() {
     }, ms);
   }
 
+  function tickAppUsage() {
+    apps.forEach((app, index) => {
+      const base = appBase[index];
+      const swing = () => 0.6 + Math.random() * 0.8;
+      app.cpu = +(base.cpu * swing()).toFixed(2);
+      app.rx = Math.round(base.rx * swing());
+      app.tx = Math.round(base.tx * swing());
+    });
+    emit('apps', clone(apps));
+  }
+
   function tickServices() {
     pools[0].used = clamp(pools[0].used + Math.random() * 0.002, 0, pools[0].total);
     t3code.latencyMs = clamp(Math.round(t3code.latencyMs + (Math.random() - 0.5) * 3), 2, 12);
@@ -370,7 +410,7 @@ export function createSyntheticSource() {
 
   return {
     live: false,
-    snapshot: () => clone({ history, system, pools, apps, t3code, player, streams, recent, freebox, usage, markets, weather, duolingo, cs2, printer, commits, git }),
+    snapshot: () => clone({ history, system, pools, apps, t3code, player, streams, recent, freebox, usage, hub, hubHistory, markets, weather, duolingo, cs2, printer, commits, git }),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -396,6 +436,7 @@ export function createSyntheticSource() {
         });
       }
       every(5000, tickStreams);
+      every(5000, tickAppUsage);
       every(7000, tickServices);
       every(MINUTE, tickUsage);
       every(75_000, tickGit);

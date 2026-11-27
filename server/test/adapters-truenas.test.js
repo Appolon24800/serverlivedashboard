@@ -10,7 +10,7 @@ const POOLS = [
   { name: 'media', allocated: 1.5e12, size: 4e12, status: 'DEGRADED' },
 ];
 const APPS = [
-  { name: 'jellyfin', state: 'RUNNING', metadata: { icon: 'https://example.com/jellyfin.svg' } },
+  { name: 'jellyfin', state: 'RUNNING', metadata: { icon: 'https://example.com/jellyfin.svg' }, upgrade_available: true },
   { name: 'plex', state: 'CRASHED' },
   { name: 'sonarr', state: 'DEPLOYING', metadata: { icon: 'https://example.com/sonarr.svg' } },
   { name: 'radarr', state: 'STOPPING' },
@@ -23,7 +23,7 @@ const VMS = [
 ];
 
 function rpcServer() {
-  const state = { authKeys: [], failPools: false, gotClose: false };
+  const state = { authKeys: [], failPools: false, gotClose: false, subscriptions: [], stats: null };
   const srv = createWsServer((conn) => {
     conn.on('message', (raw) => {
       const m = JSON.parse(raw);
@@ -43,6 +43,14 @@ function rpcServer() {
       else if (m.method === 'vm.query') result = VMS;
       else if (m.method === 'boot.get_state') {
         result = { name: 'boot-pool', allocated: 0.1e12, size: 0.25e12, status: 'ONLINE' };
+      } else if (m.method === 'core.subscribe') {
+        state.subscriptions.push(m.params[0]);
+        result = 'sub-1';
+        if (state.stats) {
+          setTimeout(() => state.stats.forEach((fields) => conn.send(JSON.stringify({
+            jsonrpc: '2.0', method: 'collection_update', params: { msg: 'changed', collection: 'app.stats', fields },
+          }))), 20);
+        }
       } else result = null;
       conn.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
     });
@@ -75,14 +83,16 @@ test('truenas publishes pools, apps, t3code and reports ok', async () => {
   assert.deepEqual(pools[0], { name: 'tank', used: 3, total: 8, health: 'ONLINE' });
   assert.deepEqual(pools[1], { name: 'media', used: 1.5, total: 4, health: 'DEGRADED' });
   assert.deepEqual(pools[2], { name: 'boot-pool', used: 0.1, total: 0.25, health: 'ONLINE' });
+  const idle = { cpu: null, memory: null, rx: null, tx: null };
   assert.deepEqual(lastPub(ctx, 'apps'), [
-    { name: 'jellyfin', state: 'running', icon: '/api/art/a1' },
-    { name: 'plex', state: 'stopped', icon: null },
-    { name: 'sonarr', state: 'restarting', icon: '/api/art/a2' },
-    { name: 'radarr', state: 'restarting', icon: null },
-    { name: 'tautulli', state: 'stopped', icon: null },
-    { name: 'pihole', state: 'running', icon: null },
+    { name: 'jellyfin', state: 'running', icon: '/api/art/a1', update: true, ...idle },
+    { name: 'plex', state: 'stopped', icon: null, update: false, ...idle },
+    { name: 'sonarr', state: 'restarting', icon: '/api/art/a2', update: false, ...idle },
+    { name: 'radarr', state: 'restarting', icon: null, update: false, ...idle },
+    { name: 'tautulli', state: 'stopped', icon: null, update: false, ...idle },
+    { name: 'pihole', state: 'running', icon: null, update: false, ...idle },
   ]);
+  assert.deepEqual(state.subscriptions, ['app.stats']);
   const t3v = lastPub(ctx, 't3code');
   assert.equal(t3v.name, 'UbuntuVM');
   assert.equal(t3v.vmState, 'running');
@@ -93,6 +103,36 @@ test('truenas publishes pools, apps, t3code and reports ok', async () => {
   adapter.stop();
   await new Promise((r) => server.close(r));
   await new Promise((r) => t3.close(r));
+});
+
+test('truenas adds smoothed app.stats usage to running apps', async () => {
+  const { server, state } = rpcServer();
+  state.stats = [[
+    { app_name: 'jellyfin', cpu_usage: 4, memory: 500e6, networks: [{ rx_bytes: 1000, tx_bytes: 3000 }, { rx_bytes: 500, tx_bytes: 0 }] },
+    { app_name: 'plex', cpu_usage: 9, memory: 1e9, networks: [] },
+  ], [
+    { app_name: 'jellyfin', cpu_usage: 0, memory: 520e6, networks: [{ rx_bytes: 0, tx_bytes: 0 }] },
+  ]];
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const ctx = makeCtx({
+    TRUENAS_URL: 'http://127.0.0.1:' + server.address().port,
+    TRUENAS_API_KEY: 'k',
+  }, { intervals: { pools: 40000, apps: 40000, t3code: 40000 } });
+  const adapter = create(ctx);
+  adapter.start();
+  const published = await waitFor(() => lastPub(ctx, 'apps')?.some((a) => a.cpu !== null));
+  await new Promise((r) => setTimeout(r, 100));
+  adapter.stop();
+  await new Promise((r) => server.close(r));
+  assert.ok(published, 'the first usage sample publishes at once');
+  const apps = lastPub(ctx, 'apps');
+  const jellyfin = apps.find((a) => a.name === 'jellyfin');
+  assert.equal(jellyfin.cpu, 4, 'a sample within the publish interval waits for the next publish');
+  assert.equal(jellyfin.memory, 500e6);
+  assert.equal(jellyfin.rx, 1500, 'interfaces are summed');
+  assert.equal(jellyfin.tx, 3000);
+  assert.equal(apps.find((a) => a.name === 'plex').cpu, null, 'a stopped app shows no usage');
+  assert.equal(apps.find((a) => a.name === 'pihole').memory, null, 'an app without stats shows none');
 });
 
 test('truenas ignores APPS_IGNORE and handles unknown vm / no T3CODE_URL', async () => {

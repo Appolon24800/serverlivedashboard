@@ -15,7 +15,7 @@ VERSION_NAME="${VERSION_NAME:-1.0}"
 rm -rf "$OUT"
 mkdir -p "$OUT/assets/web/assets/fonts" "$OUT/res/drawable-nodpi" "$OUT/classes" "$OUT/dex"
 
-cp "$ROOT"/{index.html,styles.css,app.js,data.js,live.js,manifest.json} "$OUT/assets/web/"
+cp "$ROOT"/{index.html,theme.css,styles.css,app.js,data.js,live.js,manifest.json} "$OUT/assets/web/"
 cp -R "$ROOT"/assets/. "$OUT/assets/web/assets/"
 
 sed -i "s|<meta name=\"server-live-api\" content=\"\">|<meta name=\"server-live-api\" content=\"${SERVER_LIVE_API:-./}\">|" "$OUT/assets/web/index.html"
