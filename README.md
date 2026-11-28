@@ -36,6 +36,8 @@ Charts play through a small buffer behind live data at a steady speed, so uneven
 
 The tablet screen follows the desktop computer at `192.168.1.47`: on while it is on, off about 30 seconds after it stops answering. The tablet itself stays powered. The screen also turns off if the battery reaches 25%, until it recovers to 60%. On a computer, the left and right arrow keys change pages for review.
 
+The global setting `serverlive_screen` overrides this: 0 turns the screen off, and 1 to 255 turn it on at that brightness. `settings delete global serverlive_screen` returns to following the computer. [The tablet screen link](tabletscreen/README.md) sets it from an OpenRGB entry.
+
 ## Run it
 
 ```sh
