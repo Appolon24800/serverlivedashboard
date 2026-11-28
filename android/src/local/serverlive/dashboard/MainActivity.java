@@ -1,8 +1,12 @@
 package local.serverlive.dashboard;
 
 import android.app.Activity;
+import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -45,16 +49,34 @@ public class MainActivity extends Activity {
         setShowWhenLocked(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setDecorFitsSystemWindows(false);
-        WindowManager.LayoutParams attributes = getWindow().getAttributes();
-        attributes.screenBrightness = SCREEN_BRIGHTNESS;
-        getWindow().setAttributes(attributes);
+        applyBrightness();
+        watchBrightness();
         createWebView();
         hideSystemBars();
         ComputerWatchService.start(this);
     }
 
-    private void createWebView() {
-        webView = new WebView(this);
+    /* The full brightness while the screen follows the computer, or the level set over adb. */
+    private void applyBrightness() {
+        int level = ComputerWatchService.screenLevel(getContentResolver());
+        float brightness = level < 0 ? SCREEN_BRIGHTNESS : Math.max(level, 1) / 255f;
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.screenBrightness = brightness;
+        getWindow().setAttributes(attributes);
+    }
+
+    /* Applies a level again when it is changed while the screen is on. */
+    private void watchBrightness() {
+        ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange) {
+                applyBrightness();
+            }
+        };
+        getContentResolver().registerContentObserver(Settings.Global.getUriFor("serverlive_screen"), false, observer);
+    }
+
+    private void createWebView() {        webView = new WebView(this);
         webView.setBackgroundColor(SURFACE);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);

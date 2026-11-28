@@ -7,6 +7,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -48,6 +49,9 @@ public class ComputerWatchService extends Service {
     private static final int LOW_BATTERY = 25;
     private static final int RESUME_BATTERY = 60;
     private static final String ADB_WIFI = "adb_wifi_enabled";
+    /* Global setting written over adb: 0 turns the screen off, 1 to 255 turn it on at that brightness. */
+    private static final String SCREEN_LEVEL = "serverlive_screen";
+    static final int SCREEN_AUTO = -1;
     private static final String CHANNEL = "computer-watch";
 
     private AlarmManager alarms;
@@ -207,11 +211,23 @@ public class ComputerWatchService extends Service {
     }
 
     private void applyScreen() {
-        if (computerOn == null || WakeAlarm.isActive()) return;
-        boolean wantScreen = computerOn && !batteryRecovering();
+        if (WakeAlarm.isActive()) return;
+        boolean wantScreen;
+        int level = screenLevel(getContentResolver());
+        if (level >= 0) {
+            wantScreen = level > 0;
+        } else {
+            if (computerOn == null) return;
+            wantScreen = computerOn && !batteryRecovering();
+        }
         boolean screenOn = power.isInteractive();
         if (wantScreen && !screenOn) wakeScreen();
         else if (!wantScreen && screenOn) lockScreen();
+    }
+
+    /* Returns the level set over adb, or SCREEN_AUTO when the screen should follow the computer. */
+    static int screenLevel(ContentResolver resolver) {
+        return Settings.Global.getInt(resolver, SCREEN_LEVEL, SCREEN_AUTO);
     }
 
     private boolean batteryRecovering() {
