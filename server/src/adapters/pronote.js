@@ -24,7 +24,20 @@ export function parseNumber(value) {
   return match ? Number(`${match[1]}.${match[2] ?? ''}`) : null;
 }
 
-export function parseGrades(body) {
+/* PRONOTE gives school wall-clock times without a zone. The server may run in UTC,
+   so the text is read as the school zone's local time instead of the machine's. */
+export function wallTime(value, timeZone) {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::\d{2}))?/.exec(value);
+  if (!match) return NaN;
+  const asUtc = Date.parse(`${match[1]}T${match[2] ?? '00:00'}:${match[3] ?? '00'}Z`);
+  const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(asUtc)
+    .find((part) => part.type === 'timeZoneName')?.value ?? 'GMT';
+  const offset = /^(?:GMT|UTC)([+-])(\d{2})(?::?(\d{2}))?$/.exec(name);
+  const minutes = offset ? (Number(offset[2]) * 60 + Number(offset[3] ?? 0)) * (offset[1] === '-' ? -1 : 1) : 0;
+  return asUtc - minutes * 60_000;
+}
+
+export function parseGrades(body, timeZone = 'Europe/Paris') {
   if (!body || !Array.isArray(body.grades)) throw new Error('unexpected grades response');
   const grades = body.grades.map((grade) => ({
     subject: tidySubject(grade.subject) || 'Subject',
@@ -36,7 +49,7 @@ export function parseGrades(body) {
     coefficient: parseNumber(grade.coefficient),
     comment: text(grade.comment),
     date: /^\d{4}-\d{2}-\d{2}$/.test(grade.date) ? grade.date : null,
-    at: Date.parse(grade.date) || null,
+    at: Number.isNaN(Date.parse(grade.date)) ? null : wallTime(grade.date, timeZone),
   })).filter((grade) => grade.value !== null && grade.max > 0);
   grades.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   return {
@@ -62,13 +75,13 @@ export function parseHomework(body, today) {
   return { homework: open.slice(0, HOMEWORK_COUNT) };
 }
 
-export function parseTimetable(body, now, timeZone) {
+export function parseTimetable(body, now, timeZone = 'Europe/Paris') {
   if (!body || !Array.isArray(body.lessons)) throw new Error('unexpected timetable response');
   const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const days = new Map();
   for (const lesson of body.lessons) {
-    const start = Date.parse(lesson.start);
-    const end = Date.parse(lesson.end);
+    const start = wallTime(lesson.start, timeZone);
+    const end = wallTime(lesson.end, timeZone);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     const date = /^\d{4}-\d{2}-\d{2}/.exec(lesson.start)?.[0];
     if (!date) continue;
@@ -136,7 +149,7 @@ export function create(ctx) {
     const until = dateIn(now + LOOKAHEAD_DAYS * DAY_MS);
 
     for (const [name, tool, body, parse] of [
-      ['grades', 'get_grades', {}, parseGrades],
+      ['grades', 'get_grades', {}, (data) => parseGrades(data, timeZone)],
       ['homework', 'get_homework', { date_from: today, date_to: until }, (data) => parseHomework(data, today)],
       ['day', 'get_timetable', { date: today, date_to: until }, (data) => parseTimetable(data, now, timeZone)],
     ]) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { create, parseGrades, parseHomework, parseNumber, parseTimetable, tidySubject } from '../src/adapters/pronote.js';
+import { create, parseGrades, parseHomework, parseNumber, parseTimetable, tidySubject, wallTime } from '../src/adapters/pronote.js';
 import { makeCtx, waitFor } from './adapters-helpers.js';
 
 test('PRONOTE numbers accept French decimals and reject the words used instead of a grade', () => {
@@ -57,10 +57,15 @@ test('PRONOTE timetable shows today until its last lesson ends, then the next da
   const lesson = (start, end, extra = {}) => ({ subject: 'NSI', start, end, room: '7404 - Informatique', teacher: 'MIGNOT Y.', canceled: false, ...extra });
   const body = { lessons: [lesson('2026-12-07T10:00:00', '2026-12-07T12:00:00'), lesson('2026-12-04T08:00:00', '2026-12-04T10:00:00', { canceled: true })] };
 
+  /* School times carry no zone and must not depend on the server's clock zone. */
+  assert.equal(wallTime('2026-12-07T08:00:00', 'Europe/Paris'), Date.UTC(2026, 11, 7, 7));
+  assert.equal(wallTime('2026-07-07T08:00:00', 'Europe/Paris'), Date.UTC(2026, 6, 7, 6));
+  assert.equal(wallTime('2026-12-07T08:00:00', 'Indian/Reunion'), Date.UTC(2026, 11, 7, 4));
+
   const evening = Date.parse('2026-12-04T18:00:00+01:00');
   assert.deepEqual(parseTimetable(body, evening, 'Europe/Paris').day, {
     date: '2026-12-07',
-    lessons: [{ subject: 'NSI', start: '10:00', end: '12:00', startMs: Date.parse('2026-12-07T10:00:00'), endMs: Date.parse('2026-12-07T12:00:00'), room: '7404 - Informatique', teacher: 'MIGNOT Y.', group: '', canceled: false, exempted: false, status: '' }],
+    lessons: [{ subject: 'NSI', start: '10:00', end: '12:00', startMs: Date.UTC(2026, 11, 7, 9), endMs: Date.UTC(2026, 11, 7, 11), room: '7404 - Informatique', teacher: 'MIGNOT Y.', group: '', canceled: false, exempted: false, status: '' }],
   });
 
   const morning = Date.parse('2026-12-04T09:00:00+01:00');

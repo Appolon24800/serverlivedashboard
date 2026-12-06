@@ -14,7 +14,6 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
-import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -36,7 +35,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Keeps the screen on while the desktop computer is on, and off while it is not.
- * The tablet itself stays powered. A low battery also turns the screen off until it recovers.
+ * The tablet itself stays powered.
  */
 public class ComputerWatchService extends Service {
     private static final String TAG = "ServerLive";
@@ -46,8 +45,6 @@ public class ComputerWatchService extends Service {
     private static final int CONNECT_TIMEOUT_MS = 1500;
     private static final long POLL_MS = 10_000L;
     private static final int MISSES_BEFORE_OFF = 3;
-    private static final int LOW_BATTERY = 25;
-    private static final int RESUME_BATTERY = 60;
     private static final String ADB_WIFI = "adb_wifi_enabled";
     /* Global setting written over adb: 0 turns the screen off, 1 to 255 turn it on at that brightness. */
     private static final String SCREEN_LEVEL = "serverlive_screen";
@@ -212,14 +209,9 @@ public class ComputerWatchService extends Service {
 
     private void applyScreen() {
         if (WakeAlarm.isActive()) return;
-        boolean wantScreen;
+        if (computerOn == null) return;
         int level = screenLevel(getContentResolver());
-        if (level >= 0) {
-            wantScreen = level > 0;
-        } else {
-            if (computerOn == null) return;
-            wantScreen = computerOn && !batteryRecovering();
-        }
+        boolean wantScreen = computerOn && level != 0;
         boolean screenOn = power.isInteractive();
         if (wantScreen && !screenOn) wakeScreen();
         else if (!wantScreen && screenOn) lockScreen();
@@ -228,18 +220,6 @@ public class ComputerWatchService extends Service {
     /* Returns the level set over adb, or SCREEN_AUTO when the screen should follow the computer. */
     static int screenLevel(ContentResolver resolver) {
         return Settings.Global.getInt(resolver, SCREEN_LEVEL, SCREEN_AUTO);
-    }
-
-    private boolean batteryRecovering() {
-        SharedPreferences prefs = getSharedPreferences("power", MODE_PRIVATE);
-        boolean recovering = prefs.getBoolean("recovering", false);
-        int level = getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-        if (level > 0) {
-            if (level <= LOW_BATTERY) recovering = true;
-            else if (level >= RESUME_BATTERY) recovering = false;
-            prefs.edit().putBoolean("recovering", recovering).apply();
-        }
-        return recovering;
     }
 
     private void lockScreen() {
