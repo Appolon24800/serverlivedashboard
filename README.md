@@ -19,8 +19,11 @@ The dashboard runs hands-free, with no touch controls. Home shows for 60 seconds
 - **Today:** weather at 114 Traverse Le Méée, Marseille 8e — current conditions and a five-day forecast with rain chances
 - **AI Hub:** remaining limits and daily token usage from T3 Code.
 - **3D printer:** Bambu Lab print model, layers left, speed and ETA, when a print is running
+- **Pronote:** the 8 newest grades with the class average, the timetable of the next school day, and homework that is not done yet, four at a time
 
 Set `DUOLINGO_USERNAME` in the backend environment to show a public Duolingo profile's streak on the Today page. Set `DUOLINGO_FRIENDS` to a comma-separated list of public Duolingo usernames to show their streaks under Friends. Each flame turns orange once that streak includes today. The widget checks every minute and uses `DUOLINGO_TIMEZONE` for all profiles. The time zone defaults to `Europe/Paris`.
+
+Set `PRONOTE_URL` in the backend environment to the Pronote tool of an MCPO server, such as `http://192.168.1.39:38001/pronote`, to show the Pronote page. The adapter calls its `get_grades`, `get_homework` and `get_timetable` tools every 30 minutes and never writes. `PRONOTE_API_KEY` is optional.
 
 The AI usage cards show how much of each window is left, not how much is used.
 

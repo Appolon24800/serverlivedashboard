@@ -448,6 +448,7 @@ const state = {
   markets: initial.markets ?? [],
   weather: initial.weather ?? null,
   duolingo: initial.duolingo ?? null,
+  pronote: initial.pronote ?? null,
   cs2: initial.cs2 ?? null,
   printer: initial.printer ?? null,
   commits: initial.commits ?? null,
@@ -1154,6 +1155,7 @@ const MARKETS_PAGE = 7;
 const TODAY_PAGE = 8;
 const PRINTER_PAGE = 9;
 const HUB_PAGE = 10;
+const PRONOTE_PAGE = 11;
 let currentPage = HOME_PAGE;
 let pageTransition = null;
 let pageTimer = null;
@@ -1171,6 +1173,7 @@ function pageHasContent(index) {
   if (index === TODAY_PAGE) return Boolean(state.weather || state.duolingo);
   if (index === PRINTER_PAGE) return Boolean(state.printer);
   if (index === HUB_PAGE) return hubLimitPages.length > 0 || Boolean(state.hubHistory?.rows?.length);
+  if (index === PRONOTE_PAGE) return Boolean(state.pronote);
   return true;
 }
 
@@ -1227,7 +1230,9 @@ function resumeRotation() {
   stopRotation();
   if (document.hidden) return;
   const limitPages = currentPage === HUB_PAGE ? hubLimitPages.length : 0;
-  const dwell = currentPage === HOME_PAGE ? CONFIG.pageMs.home : Math.max(CONFIG.pageMs.other, limitPages * HUB_LIMIT_PAGE_MS);
+  /* Pronote and the AI Hub lengthen their stay to give each of their slides a turn. */
+  const slides = currentPage === PRONOTE_PAGE ? pronoteSlides * PRONOTE_SLIDE_MS : limitPages * HUB_LIMIT_PAGE_MS;
+  const dwell = currentPage === HOME_PAGE ? CONFIG.pageMs.home : Math.max(CONFIG.pageMs.other, slides);
   if (!holdingAlert) pageTimer = setTimeout(() => navigate(nextPage()), dwell);
   schedulePageScroll(pageEls[currentPage], dwell);
   if (currentPage === HOME_PAGE && state.usage.length > 1) {
@@ -1244,6 +1249,11 @@ function resumeRotation() {
     detailTimer = setInterval(rotateMarkets, CONFIG.marketRotationMs);
   } else if (currentPage === TODAY_PAGE) {
     detailTimer = setInterval(rotateDuolingoFriends, 8000);
+  } else if (currentPage === PRONOTE_PAGE && pronoteSlides > 1) {
+    detailTimer = setInterval(() => {
+      pronoteSlide = (pronoteSlide + 1) % pronoteSlides;
+      renderHomework();
+    }, PRONOTE_SLIDE_MS);
   } else if (limitPages > 1) {
     detailTimer = setInterval(() => {
       hubLimitPage = (hubLimitPage + 1) % hubLimitPages.length;
@@ -1301,6 +1311,7 @@ function navigate(index) {
   const incoming = pageEls[target];
   currentPage = target;
   if (target === HUB_PAGE) advanceHubRange();
+  if (target === PRONOTE_PAGE) pronoteSlide = 0;
   incoming.classList.add('on');
   /* The grid measures its free space, so it renders once the page is shown. */
   if (target === STORAGE_PAGE) renderAppInventory();
@@ -1809,6 +1820,108 @@ function renderCs2() {
   updateAvailablePages();
 }
 
+/* ---------- Pronote ---------- */
+const HOMEWORK_PER_SLIDE = 4;
+const PRONOTE_SLIDE_MS = 10_000;
+const GRADE_ROWS = 8;
+const LESSON_ROWS = 8;
+const frNumber = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+const schoolDay = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+const shortDay = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+let pronoteSlide = 0;
+let pronoteSlides = 1;
+
+const localDay = (ms) => {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+const DAY_MS = 24 * 60 * 60_000;
+
+function dueLabel(date) {
+  const today = localDay(Date.now());
+  if (date === today) return 'Today';
+  if (date === localDay(Date.now() + DAY_MS)) return 'Tomorrow';
+  return shortDay.format(Date.parse(`${date}T12:00:00`));
+}
+
+/* A grade reads against the class average, whatever its scale. */
+function gradeLevel(grade) {
+  if (grade.value === null || grade.average === null || !grade.max) return 'mid';
+  const gap = (grade.value - grade.average) * 20 / grade.max;
+  return gap >= -1 ? 'good' : gap >= -4 ? 'mid' : 'crit';
+}
+
+function renderGrades(data) {
+  const grades = data?.grades ?? [];
+  setText($('grade-average'), data?.overallAverage === null || data?.overallAverage === undefined ? '–' : frNumber.format(data.overallAverage));
+  setText($('grade-class'), data?.classAverage === null || data?.classAverage === undefined ? '' : `class ${frNumber.format(data.classAverage)}`);
+  $('grade-mean-row').hidden = data?.overallAverage === null || data?.overallAverage === undefined;
+  $('grades-note').dataset.at = data?.ages?.grades ?? 0;
+  if ($('grades-note').dataset.at === '0') setText($('grades-note'), '');
+  else refreshAges();
+  $('grades').replaceChildren(...(grades.length ? grades.slice(0, GRADE_ROWS).map((grade) => {
+    const row = el('li', 'grade');
+    row.dataset.level = gradeLevel(grade);
+    const score = el('span', 'grade-score', grade.grade);
+    score.append(el('small', '', `/ ${grade.outOf}`));
+    const body = el('span', 'grade-text');
+    body.append(
+      el('span', 'grade-subject', grade.subject),
+      el('span', 'grade-avg', grade.average === null ? '' : `class avg ${frNumber.format(grade.average)}`),
+    );
+    row.append(body, score);
+    return row;
+  }) : [el('li', 'school-empty', 'No grades yet')]));
+}
+
+function renderTimetable(day) {
+  const lessons = day?.lessons ?? [];
+  setText($('timetable-note'), day ? schoolDay.format(Date.parse(`${day.date}T12:00:00`)) : '');
+  $('lessons').replaceChildren(...(lessons.length ? lessons.slice(0, LESSON_ROWS).map((lesson) => {
+    const row = el('li', 'lesson');
+    row.dataset.canceled = lesson.canceled;
+    const time = el('span', 'lesson-time', lesson.start);
+    time.append(el('small', '', lesson.end));
+    const text = el('span', 'lesson-text');
+    const meta = el('span', 'lesson-meta');
+    const where = [lesson.room, lesson.teacher].filter(Boolean).join(' · ');
+    meta.append(document.createTextNode(where ? `${where} ` : ''), el('span', 'lesson-room', lesson.canceled ? '· Canceled' : ''));
+    text.append(el('span', 'lesson-subject', lesson.subject), meta);
+    row.append(time, text);
+    return row;
+  }) : [el('li', 'school-empty', day ? 'No more lessons today' : 'No lesson in the next two weeks')]));
+}
+
+function renderHomework() {
+  const homework = state.pronote?.homework ?? [];
+  pronoteSlides = Math.max(1, Math.ceil(homework.length / HOMEWORK_PER_SLIDE));
+  if (pronoteSlide >= pronoteSlides) pronoteSlide = 0;
+  const start = pronoteSlide * HOMEWORK_PER_SLIDE;
+  const pager = $('homework-pager');
+  pager.replaceChildren(...Array.from({ length: pronoteSlides }, (_, index) => {
+    const dot = el('i');
+    dot.classList.toggle('on', index === pronoteSlide);
+    return dot;
+  }));
+  pager.hidden = pronoteSlides < 2;
+  $('homework').replaceChildren(...(homework.length ? homework.slice(start, start + HOMEWORK_PER_SLIDE).map((task) => {
+    const row = el('li', 'task');
+    row.dataset.soon = task.dueDate <= localDay(Date.now() + DAY_MS);
+    const body = el('div', 'task-body');
+    const text = el('p', 'task-text', task.description);
+    text.dataset.files = task.attachments > 0;
+    body.append(el('span', 'task-subject', task.subject), text);
+    row.append(el('span', 'task-due', dueLabel(task.dueDate)), body);
+    return row;
+  }) : [el('li', 'school-empty', 'Nothing to do')]));
+}
+
+function renderPronote() {
+  renderGrades(state.pronote);
+  renderTimetable(state.pronote?.day);
+  renderHomework();
+}
+
 /* ---------- Perseus commits ---------- */
 function commitAvatarNode(commit) {
   const holder = el('span', 'commit-avatar');
@@ -2102,6 +2215,12 @@ const handlers = {
   markets(data) { state.markets = data ?? []; renderMarkets(); },
   weather(data) { state.weather = data; renderWeather(); },
   duolingo(data) { state.duolingo = data; renderDuolingo(); },
+  pronote(data) {
+    const previousSlides = pronoteSlides;
+    state.pronote = data;
+    renderPronote();
+    if (currentPage === PRONOTE_PAGE && previousSlides !== pronoteSlides) resumeRotation();
+  },
   cs2(data) { state.cs2 = data; renderCs2(); },
   printer(data) { state.printer = data; renderPrinter(); },
   commits(data) { state.commits = data; renderCommits(); },
@@ -2124,6 +2243,7 @@ renderUsage();
 renderMarkets();
 renderWeather();
 renderDuolingo();
+renderPronote();
 renderCs2();
 renderPrinter();
 renderCommits();

@@ -23,6 +23,7 @@ export function createState() {
     duolingo: null,
     cs2: null,
     printer: null,
+    pronote: null,
     commits: null,
     git: { prs: [], days: [] },
     sources: {},

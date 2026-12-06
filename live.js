@@ -1,6 +1,6 @@
 /* Live data from the Docker backend in server/, with the same interface as data.js. */
 
-const TOPICS = ['system', 'pools', 'apps', 't3code', 'player', 'streams', 'recent', 'freebox', 'usage', 'hub', 'hubHistory', 'markets', 'weather', 'duolingo', 'cs2', 'printer', 'commits', 'git', 'sources'];
+const TOPICS = ['system', 'pools', 'apps', 't3code', 'player', 'streams', 'recent', 'freebox', 'usage', 'hub', 'hubHistory', 'markets', 'weather', 'duolingo', 'cs2', 'printer', 'pronote', 'commits', 'git', 'sources'];
 const STREAM_CHECK_MS = 3000;
 const STREAM_SILENCE_MS = 15_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

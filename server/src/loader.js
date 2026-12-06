@@ -1,6 +1,6 @@
 import { sanitizeError } from './sanitize.js';
 
-const ADAPTER_NAMES = ['system', 'truenas', 'jellyfin', 'navidrome', 'github', 'arr', 'freebox', 't3usage', 'markets', 'weather', 'cs2', 'bambu', 'perseus', 'duolingo'];
+const ADAPTER_NAMES = ['system', 'truenas', 'jellyfin', 'navidrome', 'github', 'arr', 'freebox', 't3usage', 'markets', 'weather', 'cs2', 'bambu', 'perseus', 'duolingo', 'pronote'];
 
 export async function loadAdapters(baseCtx, log = console) {
   const adapters = [];

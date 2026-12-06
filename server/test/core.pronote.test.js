@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { create, parseGrades, parseHomework, parseNumber, parseTimetable, tidySubject } from '../src/adapters/pronote.js';
+import { makeCtx, waitFor } from './adapters-helpers.js';
+
+test('PRONOTE numbers accept French decimals and reject the words used instead of a grade', () => {
+  assert.equal(parseNumber('2,5'), 2.5);
+  assert.equal(parseNumber('13.44'), 13.44);
+  assert.equal(parseNumber(12), 12);
+  assert.equal(parseNumber('NonNote'), null);
+  assert.equal(parseNumber('Absent'), null);
+  assert.equal(parseNumber(null), null);
+});
+
+test('PRONOTE subjects lose a repeated sub-part and keep a real one', () => {
+  assert.equal(tidySubject('ENSEIGN.SCIENTIFIQUE > ENSEIGN.SCIENTIFIQUE'), 'ENSEIGN.SCIENTIFIQUE');
+  assert.equal(tidySubject('MATHEMATIQUES > ALGORITHMIQUE'), 'MATHEMATIQUES > ALGORITHMIQUE');
+  assert.equal(tidySubject(null), '');
+});
+
+test('PRONOTE grades keep the newest numeric ones', () => {
+  const grade = (subject, value, date, extra = {}) => ({ subject, grade: value, out_of: '20', average: '12,5', coefficient: '1.0', comment: '', date, ...extra });
+  const parsed = parseGrades({
+    period: 'Semestre 1',
+    overall_average: '16',
+    class_overall_average: '15',
+    grades: [
+      grade('Allemand', '2,5', '2026-11-28'),
+      grade('Histoire', 'NonNote', '2026-11-26'),
+      grade('NSI', '29,75', '2026-11-19', { out_of: '30', comment: 'DS' }),
+      grade('Absent', 'Absent', '2026-11-19'),
+    ],
+  });
+  assert.equal(parsed.period, 'Semestre 1');
+  assert.equal(parsed.overallAverage, 16);
+  assert.equal(parsed.classAverage, 15);
+  assert.deepEqual(parsed.grades.map(({ subject, value, max, average }) => [subject, value, max, average]), [
+    ['Allemand', 2.5, 20, 12.5],
+    ['NSI', 29.75, 30, 12.5],
+  ]);
+  assert.equal(parsed.grades[1].comment, 'DS');
+  assert.throws(() => parseGrades({ detail: 'not found' }), /unexpected grades/);
+});
+
+test('PRONOTE homework drops what is done and sorts by due date', () => {
+  const item = (subject, due_date, done) => ({ subject, description: 'Exercice 5', due_date, done, attachments: [] });
+  const parsed = parseHomework({ homework: [item('Maths', '2026-12-09', false), item('NSI', '2026-12-07', false), item('Anglais', '2026-12-07', true), item('Histoire', null, false)] }, '2026-12-06');
+  assert.deepEqual(parsed.homework.map(({ subject, dueDate }) => [subject, dueDate]), [
+    ['Histoire', '2026-12-06'],
+    ['NSI', '2026-12-07'],
+    ['Maths', '2026-12-09'],
+  ]);
+  assert.equal(parsed.homework[2].attachments, 0);
+});
+
+test('PRONOTE timetable shows today until its last lesson ends, then the next day with lessons', () => {
+  const lesson = (start, end, extra = {}) => ({ subject: 'NSI', start, end, room: '7404 - Informatique', teacher: 'MIGNOT Y.', canceled: false, ...extra });
+  const body = { lessons: [lesson('2026-12-07T10:00:00', '2026-12-07T12:00:00'), lesson('2026-12-04T08:00:00', '2026-12-04T10:00:00', { canceled: true })] };
+
+  const evening = Date.parse('2026-12-04T18:00:00+01:00');
+  assert.deepEqual(parseTimetable(body, evening, 'Europe/Paris').day, {
+    date: '2026-12-07',
+    lessons: [{ subject: 'NSI', start: '10:00', end: '12:00', startMs: Date.parse('2026-12-07T10:00:00'), endMs: Date.parse('2026-12-07T12:00:00'), room: '7404 - Informatique', teacher: 'MIGNOT Y.', group: '', canceled: false, exempted: false, status: '' }],
+  });
+
+  const morning = Date.parse('2026-12-04T09:00:00+01:00');
+  const today = parseTimetable(body, morning, 'Europe/Paris').day;
+  assert.equal(today.date, '2026-12-04');
+  assert.equal(today.lessons[0].start, '08:00');
+  assert.equal(today.lessons[0].canceled, true);
+  assert.throws(() => parseTimetable({ error: 'Session closed' }, morning, 'Europe/Paris'), /unexpected timetable/);
+});
+
+test('PRONOTE adapter is off without a URL and publishes the three parts once', async (t) => {
+  assert.equal(create(makeCtx({})).configured, false);
+
+  const calls = [];
+  const ctx = makeCtx({ PRONOTE_URL: 'http://mcpo.example/pronote/' }, { intervals: { pronote: 10 } });
+  ctx.fetch = async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    assert.equal(options.headers.authorization, 'Bearer k');
+    const name = url.split('/').at(-1);
+    return Response.json({
+      get_grades: { period: 'Semestre 1', overall_average: '16', class_overall_average: '15', grades: [{ subject: 'Allemand', grade: '2,5', out_of: '20', average: '13,44', date: '2026-11-28' }] },
+      get_homework: { homework: [{ subject: 'NSI', description: 'DS', due_date: '2026-12-07', done: false, attachments: [] }] },
+      get_timetable: { lessons: [{ subject: 'NSI', start: '2099-01-06T10:00:00', end: '2099-01-06T12:00:00', room: '7404' }] },
+    }[name]);
+  };
+  ctx.env.PRONOTE_API_KEY = 'k';
+  const adapter = create(ctx);
+  t.after(() => adapter.stop());
+  adapter.start();
+  assert.ok(await waitFor(() => ctx.published.length === 1));
+  const { topic, value } = ctx.published[0];
+  assert.equal(topic, 'pronote');
+  assert.equal(value.period, 'Semestre 1');
+  assert.equal(value.grades[0].value, 2.5);
+  assert.deepEqual(value.homework.map(({ subject }) => subject), ['NSI']);
+  assert.deepEqual(value.day.lessons.map(({ start }) => start), ['10:00']);
+  assert.deepEqual(calls.slice(0, 3).map(([url]) => url), ['http://mcpo.example/pronote/get_grades', 'http://mcpo.example/pronote/get_homework', 'http://mcpo.example/pronote/get_timetable']);
+  assert.equal(ctx.reports[0].ok, true);
+  assert.equal(value.ages.homework, value.ages.day);
+});
+
+test('PRONOTE adapter keeps the last good data through a failed poll', async (t) => {
+  let requests = 0;
+  const ctx = makeCtx({ PRONOTE_URL: 'http://mcpo.example/pronote' }, { intervals: { pronote: 10 } });
+  ctx.fetch = async (url) => {
+    requests += 1;
+    if (url.endsWith('get_grades')) return Response.json({ period: 'S1', grades: [{ subject: 'NSI', grade: '10', out_of: '10', date: '2026-11-28' }] });
+    if (url.endsWith('get_timetable')) return Response.json({ lessons: [] });
+    return requests === 2 ? Response.json({ homework: [] }) : new Response('bad gateway', { status: 502 });
+  };
+  const adapter = create(ctx);
+  t.after(() => adapter.stop());
+  adapter.start();
+  assert.ok(await waitFor(() => ctx.reports.length >= 2));
+  assert.deepEqual(ctx.reports.slice(0, 2).map(({ ok }) => ok), [true, false]);
+  assert.match(ctx.reports.find(({ ok }) => !ok).msg, /^pronote homework: get_homework: HTTP 502$/);
+  assert.equal(ctx.published.length, 1);
+  assert.equal(ctx.published[0].value.homework.length, 0);
+});

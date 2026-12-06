@@ -581,6 +581,40 @@ body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax
 .hub-dot { flex: none; width: .625rem; height: .625rem; border-radius: 50%; }
 .hub-empty { grid-row: 2 / -1; align-self: center; justify-self: center; max-width: 36ch; color: var(--md-on-surface-variant); font-size: 1.25rem; text-align: center; }
 
+/* Pronote */
+.page-pronote { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.35fr); }
+.grades-panel, .timetable, .homework { display: flex; flex-direction: column; }
+.grade-mean-row { display: flex; align-items: baseline; gap: .5rem; margin-top: .25rem; }
+.grade-mean { font-size: 3.5rem; font-weight: 500; line-height: 1.1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.grade-mean-unit, .grade-class { color: var(--md-on-surface-variant); font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.grade-class { margin-left: .5rem; }
+.grade-list, .lessons, .tasks { flex: 1; min-height: 0; margin-top: .375rem; display: grid; grid-auto-rows: minmax(0, 1fr); row-gap: 2px; overflow: hidden; }
+.grade, .lesson, .task { min-width: 0; padding: .25rem .875rem; border-radius: .625rem; background: var(--md-surface-container-low); }
+.grade { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 1rem; --tone: var(--md-on-surface); }
+.grade-text { display: flex; flex-direction: column; min-width: 0; }
+.grade[data-level="good"] { --tone: var(--good); }
+.grade[data-level="crit"] { --tone: var(--crit); }
+.grade-subject { overflow: hidden; font-size: 1rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.grade-avg { color: var(--md-on-surface-variant); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.grade-score { color: var(--tone); font-size: 2rem; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.grade-score small { margin-left: .1875rem; color: var(--md-on-surface-variant); font-size: 1rem; font-weight: 400; }
+.lesson { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 1rem; }
+.lesson-time { font-size: 1.0625rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lesson-time small { display: block; color: var(--md-on-surface-variant); font-size: .9375rem; font-weight: 400; }
+.lesson-text, .task-body { display: flex; flex-direction: column; min-width: 0; }
+.lesson-subject { overflow: hidden; font-size: 1.1875rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.lesson-meta { overflow: hidden; color: var(--md-on-surface-variant); font-size: .9375rem; text-overflow: ellipsis; white-space: nowrap; }
+.lesson-room { color: var(--md-on-surface); font-weight: 500; }
+.lesson[data-canceled="true"] .lesson-subject { color: var(--md-on-surface-variant); text-decoration: line-through; }
+.lesson[data-canceled="true"] .lesson-room { color: var(--warn); }
+.task { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: .875rem; --due: var(--md-on-surface-variant); }
+.task[data-soon="true"] { --due: var(--warn); }
+.task-due { margin-top: .125rem; color: var(--due); font-size: .9375rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.task-subject { overflow: hidden; font-size: .8125rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.task-text { margin-top: .125rem; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; font-size: 1.0625rem; line-height: 1.25; }
+.task-text[data-files="true"]::after { content: " + files"; color: var(--md-on-surface-variant); }
+.school-empty { grid-row: 1 / -1; align-self: center; justify-self: center; color: var(--md-on-surface-variant); font-size: 1.25rem; text-align: center; }
+
 @media (max-width: 50rem) {
   .bar-side { gap: .75rem; }
   .page-symbol { width: 2rem; height: 2rem; }
@@ -601,6 +635,7 @@ body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax
     scrollbar-width: thin;
   }
   .page-hub { grid-template-rows: auto minmax(min-content, 1fr); }
+  .page-pronote > .panel { min-height: 24rem; }
   .hub-subs { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hub-subs > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   .hub-limit { padding: .875rem 1rem; }

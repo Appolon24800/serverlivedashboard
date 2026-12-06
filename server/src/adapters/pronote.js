@@ -1,0 +1,174 @@
+/* PRONOTE grades, timetable and homework, read through the read-only Pronote MCP tool
+   published by MCPO. Calls go one after the other: the tool keeps a single school session. */
+const POLL_MS = 30 * 60_000;
+const RETRY_MS = 5 * 60_000;
+const TIMEOUT_MS = 90_000;
+const DAY_MS = 24 * 60 * 60_000;
+const LOOKAHEAD_DAYS = 14;
+const GRADE_COUNT = 10;
+const HOMEWORK_COUNT = 12;
+
+const text = (value) => (typeof value === 'string' ? value.trim() : value == null ? '' : String(value));
+
+/* PRONOTE repeats a subject as "NAME > NAME" when the sub-part is the subject itself. */
+export function tidySubject(value) {
+  const name = text(value);
+  const parts = name.split(' > ').map((part) => part.trim());
+  return parts.length === 2 && parts[0] === parts[1] ? parts[0] : name;
+}
+
+/* PRONOTE writes French decimals and words where a number is missing. */
+export function parseNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const match = /^(\d+)(?:[.,](\d+))?$/.exec(text(value).replace(/\u00a0/g, ''));
+  return match ? Number(`${match[1]}.${match[2] ?? ''}`) : null;
+}
+
+export function parseGrades(body) {
+  if (!body || !Array.isArray(body.grades)) throw new Error('unexpected grades response');
+  const grades = body.grades.map((grade) => ({
+    subject: tidySubject(grade.subject) || 'Subject',
+    grade: text(grade.grade),
+    value: parseNumber(grade.grade),
+    outOf: text(grade.out_of),
+    max: parseNumber(grade.out_of),
+    average: parseNumber(grade.average),
+    coefficient: parseNumber(grade.coefficient),
+    comment: text(grade.comment),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(grade.date) ? grade.date : null,
+    at: Date.parse(grade.date) || null,
+  })).filter((grade) => grade.value !== null && grade.max > 0);
+  grades.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  return {
+    period: text(body.period),
+    overallAverage: parseNumber(body.overall_average),
+    classAverage: parseNumber(body.class_overall_average),
+    grades: grades.slice(0, GRADE_COUNT),
+  };
+}
+
+export function parseHomework(body, today) {
+  if (!body || !Array.isArray(body.homework)) throw new Error('unexpected homework response');
+  const open = body.homework
+    .filter((item) => !item.done)
+    .map((item) => ({
+      subject: tidySubject(item.subject) || 'Subject',
+      description: text(item.description),
+      dueDate: /^\d{4}-\d{2}-\d{2}$/.exec(item.due_date)?.[0] ?? today,
+      attachments: Array.isArray(item.attachments) ? item.attachments.length : 0,
+    }));
+  /* A stable sort keeps the school's order inside one due date. */
+  open.sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0));
+  return { homework: open.slice(0, HOMEWORK_COUNT) };
+}
+
+export function parseTimetable(body, now, timeZone) {
+  if (!body || !Array.isArray(body.lessons)) throw new Error('unexpected timetable response');
+  const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const days = new Map();
+  for (const lesson of body.lessons) {
+    const start = Date.parse(lesson.start);
+    const end = Date.parse(lesson.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    const date = /^\d{4}-\d{2}-\d{2}/.exec(lesson.start)?.[0];
+    if (!date) continue;
+    if (!days.has(date)) days.set(date, []);
+    days.get(date).push({
+      subject: tidySubject(lesson.subject) || 'Lesson',
+      start: clock.format(start),
+      end: clock.format(end),
+      startMs: start,
+      endMs: end,
+      room: text(lesson.room),
+      teacher: text(lesson.teacher),
+      group: text(lesson.group),
+      canceled: Boolean(lesson.canceled),
+      exempted: Boolean(lesson.exempted),
+      status: text(lesson.status),
+    });
+  }
+  /* Today while a lesson is still running, otherwise the next day that has one. */
+  let day = null;
+  for (const [date, lessons] of [...days].sort()) {
+    lessons.sort((a, b) => a.startMs - b.startMs);
+    if (lessons.at(-1).endMs <= now) continue;
+    day = { date, lessons };
+    break;
+  }
+  return { day };
+}
+
+export function create(ctx) {
+  const env = ctx.env || {};
+  const base = env.PRONOTE_URL?.trim().replace(/\/+$/, '') || null;
+  const key = env.PRONOTE_API_KEY?.trim() || null;
+  const timeZone = env.PRONOTE_TIMEZONE?.trim() || 'Europe/Paris';
+  const httpFetch = ctx.fetch || globalThis.fetch;
+  const pollMs = ctx.intervals?.pronote ?? POLL_MS;
+
+  const parts = { grades: null, homework: null, day: null };
+  const ages = { grades: null, homework: null, day: null };
+  let timer = null;
+  let stopped = false;
+  let lastSignature = null;
+
+  async function call(tool, body) {
+    const headers = { accept: 'application/json', 'content-type': 'application/json' };
+    if (key) headers.authorization = `Bearer ${key}`;
+    const response = await httpFetch(`${base}/${tool}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`${tool}: HTTP ${response.status}`);
+    const data = await response.json();
+    if (data?.error || data?.detail) throw new Error(`${tool}: ${text(data.error || data.detail)}`);
+    return data;
+  }
+
+  async function refresh() {
+    let failure = null;
+    const now = Date.now();
+    const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const dateIn = (ms) => isoDay.format(ms);
+    const today = dateIn(now);
+    const until = dateIn(now + LOOKAHEAD_DAYS * DAY_MS);
+
+    for (const [name, tool, body, parse] of [
+      ['grades', 'get_grades', {}, parseGrades],
+      ['homework', 'get_homework', { date_from: today, date_to: until }, (data) => parseHomework(data, today)],
+      ['day', 'get_timetable', { date: today, date_to: until }, (data) => parseTimetable(data, now, timeZone)],
+    ]) {
+      if (stopped) return;
+      try {
+        parts[name] = parse(await call(tool, body));
+        ages[name] = Date.now();
+      } catch (error) {
+        failure = `${name}: ${error.message}`;
+        break;
+      }
+    }
+    if (stopped) return;
+
+    const data = { ...parts.grades, ...parts.homework, ...parts.day };
+    const signature = JSON.stringify(data);
+    if (signature !== lastSignature) {
+      lastSignature = signature;
+      ctx.publish('pronote', { ...data, ages: { ...ages } });
+    }
+    ctx.report(!failure, failure ? `pronote ${failure}` : undefined);
+
+    if (!stopped) timer = setTimeout(refresh, failure ? Math.min(RETRY_MS, pollMs) : pollMs);
+  }
+
+  return {
+    name: 'pronote',
+    configured: Boolean(base),
+    start() { if (base) timer = setTimeout(refresh, 0); },
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}

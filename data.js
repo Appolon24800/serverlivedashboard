@@ -3,12 +3,12 @@
  *
  * It follows the same topics as the Docker backend in server/:
  *   snapshot()     -> { history, system, pools, apps, t3code, player, streams, recent, freebox, usage,
- *                       hub, hubHistory, markets, weather, duolingo, cs2, printer, commits, git }
+ *                       hub, hubHistory, markets, weather, duolingo, pronote, cs2, printer, commits, git }
  *   subscribe(fn)  -> unsubscribe; fn(topic, data) runs on every update
  *   start() / stop()
  *
  * Preview any state from the URL:
- *   ?streams=0|1|2|3|6   ?recent=0..8   ?freebox=off   ?player=off|desktop|paused   ?printer=off
+ *   ?streams=0|1|2|3|6   ?recent=0..8   ?freebox=off   ?player=off|desktop|paused   ?printer=off|pronote=off
  */
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
@@ -300,6 +300,28 @@ export function createSyntheticSource() {
       { id: 'c5', sha: '85ac441', message: 'Document mail delivery policy', author: 'appolon', avatar: null, at: boot - 3 * DAY },
     ],
   };
+  const lesson = (start, end, subject, room, teacher) => ({ subject, start, end, room, teacher, group: '', canceled: false, exempted: false, status: '' });
+  const grades = [
+    ['ALLEMAND LV2', '12', '20', 14.29, -3], ['NUMERIQUE SC.INFORM.', '29,75', '30', 23.86, -3],
+    ['ANGLAIS LV1', '20', '20', 13.72, -7], ['HISTOIRE-GEOGRAPHIE', '8', '20', 12.1, -13],
+    ['MATHEMATIQUES', '11,5', '20', 13.82, -18], ['ENSEIGN.SCIENTIFIQUE', '10', '10', 7.85, -19],
+    ['FRANCAIS', '9,5', '20', 11.4, -26], ['LLC ANGL.MOND.CONT.', '16', '20', 16.18, -34],
+  ].map(([subject, grade, outOf, average, offset]) => ({ subject, grade, outOf, value: Number(grade.replace(',', '.')), max: Number(outOf), average, coefficient: 1, comment: '', date: dayKey(offset) }));
+  const tasks = [
+    ['NUMERIQUE SC.INFORM.', 'Devoir surveillé : algèbre de Boole et circuits combinatoires.', 1, 0],
+    ['ANGLAIS LV1', 'Evaluation - Entraînement Devoir Commun : CE + EE. Revoir Chapitre Ellis Island + Koreatown.', 1, 0],
+    ['FRANCAIS', "1. Apporter la pièce de théâtre de Musset, On ne badine pas avec l'amour. 2. L'explication linéaire du texte n°3 est en ligne.", 1, 0],
+    ['HISTOIRE-GEOGRAPHIE', "Révision du chapitre 3 du Consulat à l'Empire : contrôle.", 2, 0],
+    ['ALLEMAND LV2', 'Lire le texte de Bastian Sick et essayer de le comprendre.', 2, 1],
+    ['MATHEMATIQUES', "Exercice 5 de la feuille d'exercices sur le sens de variation + 70 p 37.", 3, 0],
+    ['ANGLAIS LV1', 'Workbook page 42, exercises 1 to 4.', 5, 0],
+    ['HISTOIRE-GEOGRAPHIE', "Faire la carte de l'Europe en 1812.", 6, 0],
+  ].map(([subject, description, offset, attachments]) => ({ subject, description, dueDate: dayKey(offset), attachments }));
+  const pronote = params.get('pronote') === 'empty' ? { period: 'Semestre 1', overallAverage: null, classAverage: null, grades: [], homework: [], day: null, ages: {} } : { period: 'Semestre 1', overallAverage: 16, classAverage: 15, grades, homework: tasks, day: { date: dayKey(1), lessons: [
+    lesson('08:00', '10:00', 'FRANCAIS', '7102', 'MELERE J.'), lesson('10:00', '12:00', 'NUMERIQUE SC.INFORM.', '7404', 'MIGNOT Y.'),
+    lesson('13:00', '14:00', 'ANGLAIS LV1', '7309', 'TAUZIAC P.'), lesson('14:00', '15:00', 'HISTOIRE-GEOGRAPHIE', '7112', 'COLARUOTOLO C.'),
+    lesson('15:00', '16:00', 'MATHEMATIQUES', '7105', 'MARTIN L.'), { ...lesson('16:00', '17:00', 'ALLEMAND LV2', '7311', 'WEBER A.'), canceled: true },
+  ] }, ages: { grades: boot, homework: boot, day: boot } };
   const printer = params.get('printer') === 'off' ? null : {
     state: 'RUNNING',
     model: 'Tablet enclosure bracket',
@@ -410,7 +432,7 @@ export function createSyntheticSource() {
 
   return {
     live: false,
-    snapshot: () => clone({ history, system, pools, apps, t3code, player, streams, recent, freebox, usage, hub, hubHistory, markets, weather, duolingo, cs2, printer, commits, git }),
+    snapshot: () => clone({ history, system, pools, apps, t3code, player, streams, recent, freebox, usage, hub, hubHistory, markets, weather, duolingo, pronote, cs2, printer, commits, git }),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
