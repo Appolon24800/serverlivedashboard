@@ -1,5 +1,6 @@
 import { createSyntheticSource } from './data.js';
 import { createLiveSource } from './live.js';
+import { createNowPlaying } from './nowplaying.js';
 
 const CONFIG = {
   /* The 90 Hz tablet can present one chart frame every three refreshes. */
@@ -8,6 +9,8 @@ const CONFIG = {
   chartSpanMs: 120_000,
   usageRotationMs: 30_000,
   marketRotationMs: 15_000,
+  /* A pause keeps the player up for this long before the dashboard turns again. */
+  nowPauseMs: 60_000,
   staleAfterMs: 6000,
   pageMs: { home: 60_000, other: 20_000 },
   hubRanges: [7, 14, 30, 90],
@@ -778,6 +781,8 @@ function renderPlayer() {
   const { player } = state;
   document.body.dataset.player = player ? 'on' : 'off';
   document.body.dataset.playing = String(Boolean(player?.playing));
+  nowPage.setPlayer(player);
+  syncNowPlaying();
   updateAvailablePages();
   if (!player) {
     renderedTrack = null;
@@ -1156,6 +1161,7 @@ const TODAY_PAGE = 8;
 const PRINTER_PAGE = 9;
 const HUB_PAGE = 10;
 const PRONOTE_PAGE = 11;
+const NOW_PAGE = 12;
 let currentPage = HOME_PAGE;
 let pageTransition = null;
 let pageTimer = null;
@@ -1163,10 +1169,17 @@ let usageTimer = null;
 let detailTimer = null;
 let scrollTimer = null;
 let holdingAlert = false;
+/* While music plays, the dashboard stays on the player. */
+let holdingNow = false;
+/* The leave button, or an arrow key, gives the dashboard back until playback stops. */
+let nowDismissed = false;
+let nowWasPlaying = false;
+let nowPauseTimer = null;
 
 
 function pageHasContent(index) {
   if (index === MEDIA_PAGE) return Boolean(state.player) || state.streams.length > 0;
+  if (index === NOW_PAGE) return holdingNow;
   if (index === RECENT_PAGE) return state.recent.length > 0;
   if (index === INTERNET_PAGE) return Boolean(state.freebox);
   if (index === MARKETS_PAGE) return state.markets.length > 0 || Boolean(state.cs2) || Boolean(state.commits?.commits?.length);
@@ -1192,7 +1205,7 @@ function updateAvailablePages() {
   const hasMusic = Boolean(state.player);
   const hasVideo = state.streams.length > 0;
   $('page-media').dataset.layout = hasMusic && hasVideo ? 'both' : hasMusic ? 'music' : hasVideo ? 'video' : 'none';
-  if (!pageHasContent(currentPage)) navigate(nextPage());
+  if (!pageHasContent(currentPage)) navigate(holdingNow ? NOW_PAGE : nextPage());
 }
 
 function settlePages() {
@@ -1233,8 +1246,9 @@ function resumeRotation() {
   /* Pronote and the AI Hub lengthen their stay to give each of their slides a turn. */
   const slides = currentPage === PRONOTE_PAGE ? pronoteSlides * PRONOTE_SLIDE_MS : limitPages * HUB_LIMIT_PAGE_MS;
   const dwell = currentPage === HOME_PAGE ? CONFIG.pageMs.home : Math.max(CONFIG.pageMs.other, slides);
-  if (!holdingAlert) pageTimer = setTimeout(() => navigate(nextPage()), dwell);
-  schedulePageScroll(pageEls[currentPage], dwell);
+  /* The player holds the screen while music plays, and its sheet scrolls by itself. */
+  if (!holdingAlert && !holdingNow) pageTimer = setTimeout(() => navigate(nextPage()), dwell);
+  if (currentPage !== NOW_PAGE) schedulePageScroll(pageEls[currentPage], dwell);
   if (currentPage === HOME_PAGE && state.usage.length > 1) {
     updateUsageIndicator();
     usageTimer = setInterval(rotateUsage, CONFIG.usageRotationMs);
@@ -1271,6 +1285,12 @@ let alertsReady = false;
 function endAlert() {
   clearTimeout(alertTimer);
   holdingAlert = false;
+  /* Music that kept playing through the alert takes the screen back. */
+  if (holdingNow) {
+    if (currentPage !== NOW_PAGE) navigate(NOW_PAGE);
+    else resumeRotation();
+    return;
+  }
   resumeRotation();
 }
 
@@ -1304,6 +1324,8 @@ function navigate(index) {
     resumeRotation();
     return;
   }
+  /* The player animates only while it is shown. */
+  if (currentPage === NOW_PAGE && target !== NOW_PAGE) nowPage.setActive(false);
   recentPages.push(currentPage);
   if (recentPages.length > 5) recentPages.shift();
   settlePages();
@@ -1312,6 +1334,7 @@ function navigate(index) {
   currentPage = target;
   if (target === HUB_PAGE) advanceHubRange();
   if (target === PRONOTE_PAGE) pronoteSlide = 0;
+  if (target === NOW_PAGE) nowPage.setActive(true);
   incoming.classList.add('on');
   /* The grid measures its free space, so it renders once the page is shown. */
   if (target === STORAGE_PAGE) renderAppInventory();
@@ -1331,8 +1354,11 @@ function navigate(index) {
   transition.onfinish = () => { if (pageTransition === transition) settlePages(); };
 }
 
-/* Arrow keys are only for reviewing pages from a computer. */
+/* Arrow keys are only for reviewing pages from a computer. On the player they
+   also hand the dashboard back, as the leave button does. */
 document.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+  if (currentPage === NOW_PAGE) leaveNow(false);
   if (event.key === 'ArrowRight') navigate(nextPage());
   if (event.key === 'ArrowLeft') {
     navigate(recentPages.length ? recentPages[recentPages.length - 1] : nextPage());
@@ -2139,6 +2165,7 @@ function syncChartLoop() {
 }
 
 document.addEventListener('visibilitychange', () => {
+  nowPage.setActive(!document.hidden && currentPage === NOW_PAGE);
   if (document.hidden) {
     stopLoop();
     stopRotation();
@@ -2152,6 +2179,44 @@ document.addEventListener('visibilitychange', () => {
     resumeRotation();
   }
 });
+
+/* ---------- Now playing ---------- */
+
+/* Playback takes the screen as soon as it starts and keeps it until the music
+   stops. A pause keeps the player up for a minute, and a new play wins the
+   screen back after it was left. A real problem still takes over as above. */
+function syncNowPlaying() {
+  clearTimeout(nowPauseTimer);
+  const playing = Boolean(state.player?.playing);
+  if (!state.player) {
+    holdingNow = false;
+  } else if (playing) {
+    if (!nowWasPlaying) nowDismissed = false;
+    holdingNow = !nowDismissed;
+    if (holdingNow) {
+      if (currentPage === NOW_PAGE) resumeRotation();
+      else if (!holdingAlert) navigate(NOW_PAGE);
+    }
+  } else if (holdingNow) {
+    nowPauseTimer = setTimeout(() => {
+      if (!state.player?.playing) {
+        holdingNow = false;
+        updateAvailablePages();
+      }
+    }, CONFIG.nowPauseMs);
+    if (currentPage === NOW_PAGE) resumeRotation();
+  }
+  nowWasPlaying = playing;
+}
+
+function leaveNow(move) {
+  clearTimeout(nowPauseTimer);
+  nowDismissed = true;
+  holdingNow = false;
+  if (move && currentPage === NOW_PAGE) navigate(nextPage());
+}
+
+const nowPage = createNowPlaying($('page-now'), { player: () => state.player, onLeave: () => leaveNow(true) });
 
 /* ---------- Data wiring ---------- */
 const handlers = {
@@ -2259,8 +2324,16 @@ setInterval(tickClock, 1000);
 setInterval(() => { refreshAges(); renderUsage(); renderHubLimits(); renderCs2(); renderPrinter(); }, 30_000);
 document.fonts?.ready.then(() => { rem = remPx(); });
 
-/* Test and demo hook for simulated incidents. */
-window.dashboard = { source, rotateUsage, navigate };
+/* Test and demo hook for simulated incidents, player updates and page changes. */
+window.dashboard = {
+  source,
+  rotateUsage,
+  navigate,
+  config: CONFIG,
+  player: (value) => handlers.player(value),
+  leavePlayer: () => leaveNow(true),
+  holdingPlayer: () => ({ holdingNow, nowDismissed, page: currentPage }),
+};
 
 /* The Android app already bundles every file, so it needs no offline worker. */
 if ('serviceWorker' in navigator && location.hostname !== 'appassets.androidplatform.net') {

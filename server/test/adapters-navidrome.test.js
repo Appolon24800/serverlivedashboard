@@ -149,6 +149,76 @@ test('navidrome errors carry no credentials and keep player value', async () => 
   await new Promise((r) => server.close(r));
 });
 
+test('navidrome loads lyrics apart from the poll and attaches them when they arrive', async () => {
+  const lyricCalls = [];
+  let current = 'song-1';
+  const server = jsonServer({
+    '/rest/getNowPlaying.view': () => ({ 'subsonic-response': { status: 'ok', nowPlaying: { entry: [entry({ id: current, state: 'playing', positionMs: 40000 })] } } }),
+    '/rest/getLyricsBySongId.view': (req, res, url) => {
+      const id = url.searchParams.get('id');
+      lyricCalls.push(id);
+      if (id === 'song-3') { res.writeHead(500); res.end('boom'); return undefined; }
+      const groups = {
+        'song-1': [
+          { lang: 'fr', synced: true, line: [{ start: 1219.4, value: 'Sur tes lèvres' }, { start: -5, value: 'Early' }, { value: 'No time' }, { start: 260459, value: '   ' }] },
+          { lang: 'en', synced: false, line: [{ value: 'Plain' }] },
+        ],
+        'song-4': [{ lang: 'en', synced: true, line: [{ value: 'Never timed' }] }],
+        'song-5': [{ lang: 'en', synced: true, line: [{ start: 1000, part: [{ start: 1000, value: 'Word ' }, { start: 1500, value: 'up' }] }] }],
+      }[id];
+      return { 'subsonic-response': { status: 'ok', lyricsList: groups ? { structuredLyrics: groups } : undefined } };
+    },
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const ctx = makeCtx({
+    NAVIDROME_URL: 'http://127.0.0.1:' + server.address().port,
+    NAVIDROME_USER: 'u',
+    NAVIDROME_PASSWORD: 'p',
+  }, { intervals: { poll: 60, lyricsRetry: 250 } });
+  const adapter = create(ctx);
+  adapter.start();
+  assert.ok(await waitFor(() => ctx.playerCalls.length > 0));
+  assert.equal(ctx.playerCalls[0].id, 'song-1');
+  assert.equal(ctx.playerCalls[0].lyrics, null, 'the poll does not wait for lyrics');
+  assert.ok(await waitFor(() => ctx.playerCalls.some((c) => c && c.lyrics)));
+  const sung = ctx.playerCalls.find((c) => c && c.lyrics);
+  assert.equal(sung.title, 'Track A');
+  assert.equal(sung.position, 40);
+  assert.deepEqual(sung.lyrics, {
+    synced: true,
+    lang: 'fr',
+    lines: [{ start: 1219, value: 'Sur tes lèvres' }, { start: 0, value: 'Early' }],
+  });
+  await sleep(300);
+  assert.equal(lyricCalls.filter((id) => id === 'song-1').length, 1, 'lyrics are asked once per song');
+
+  /* A song that gave no lyrics is asked again after the retry interval, and a failure is
+     only a song without lyrics, never a failure of the adapter. */
+  const pick = async (id) => {
+    current = id;
+    assert.ok(await waitFor(() => ctx.playerCalls.some((c) => c && c.id === id)), 'song ' + id + ' reported');
+  };
+  await pick('song-2');
+  await waitFor(() => lyricCalls.filter((x) => x === 'song-2').length >= 2);
+  assert.equal(ctx.playerCalls.filter((c) => c && c.id === 'song-2').some((c) => c.lyrics), false);
+  await pick('song-3');
+  await sleep(200);
+  assert.equal(ctx.playerCalls.filter((c) => c && c.id === 'song-3').some((c) => c.lyrics), false);
+  assert.equal(ctx.reports.some((r) => !r.ok), false, 'a lyrics failure is not reported');
+  await pick('song-4');
+  assert.ok(await waitFor(() => ctx.playerCalls.some((c) => c && c.id === 'song-4' && c.lyrics)));
+  assert.deepEqual(ctx.playerCalls.find((c) => c && c.id === 'song-4' && c.lyrics).lyrics, { synced: false, lang: 'en', lines: [{ value: 'Never timed' }] });
+  await pick('song-5');
+  assert.ok(await waitFor(() => ctx.playerCalls.some((c) => c && c.id === 'song-5' && c.lyrics)));
+  assert.deepEqual(ctx.playerCalls.find((c) => c && c.id === 'song-5' && c.lyrics).lyrics, {
+    synced: true,
+    lang: 'en',
+    lines: [{ start: 1000, value: 'Word up', part: [{ start: 1000, value: 'Word ' }, { start: 1500, value: 'up' }] }],
+  });
+  adapter.stop();
+  await new Promise((r) => server.close(r));
+});
+
 test('navidrome unconfigured without env', () => {
   const ctx = makeCtx({ NAVIDROME_URL: 'http://x' });
   const adapter = create(ctx);

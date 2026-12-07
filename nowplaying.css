@@ -1,0 +1,360 @@
+/* Now playing: the Sonora look inside the dashboard's page area.
+   Every rule is scoped to the page, so none of it reaches the other pages.
+   nowplaying.js sets the custom properties that depend on the page's size. */
+
+.page-now {
+  --verse: 27px;
+  --lane: 14px;
+  --line: 36.25px;
+  --gap: 16.2px;
+  --side: 12.15px;
+  --vpad: 4.05px;
+  --fade: 33.75px;
+  --soft: 32.4px;
+  --glow: 4px;
+  --pin: 25vh;
+  --radius: .375rem;
+  --cover: 23rem;
+  /* The lyric shades. */
+  --quiet: rgb(250 250 250 / 56%);
+  --ahead: rgb(250 250 250 / 33.6%);
+  --past: rgb(250 250 250 / 22.4%);
+  --foreground: #fafafa;
+
+  display: block;
+  overflow: hidden;
+  border-radius: var(--shape-xl);
+  background: #0b0b0b;
+  color: var(--foreground);
+}
+
+.page-now *,
+.page-now *::before,
+.page-now *::after { box-sizing: border-box; }
+
+.np-ambient { background: #0b0b0b; }
+
+.np-player {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 2rem 1.625rem;
+}
+
+.np-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+}
+
+/* ---------- cover and meta ---------- */
+
+.np-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.np-art {
+  width: var(--cover);
+  height: var(--cover);
+  flex: none;
+  position: relative;
+  overflow: hidden;
+  border-radius: .75rem;
+  background: rgb(250 250 250 / 6%);
+}
+
+.np-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity .6s ease;
+}
+
+.np-art img.np-on { opacity: 1; }
+
+.np-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .25rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.np-title,
+.np-artist {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 2px 8px rgb(11 11 11 / 45%);
+}
+
+.np-title { font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
+
+.np-artist { font-size: .875rem; color: var(--quiet); }
+
+/* Playback as a plain progress line: the dashboard cannot steer the player. */
+.np-progress {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  width: min(100%, 26.25rem);
+}
+
+.np-track {
+  position: relative;
+  height: .25rem;
+  border-radius: 999px;
+  background: rgb(145 145 145 / 30%);
+}
+
+.np-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 999px;
+  background: var(--foreground);
+}
+
+.np-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: .6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+
+/* ---------- the panel ---------- */
+
+.np-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+/* A new song's lyrics fade in over the ones before them. */
+.np-panel.np-in { animation: np-in .4s ease-out; }
+
+@keyframes np-in { from { opacity: 0; } }
+
+/* The lyrics sheet: the scroller the panel is, holding every verse with the
+   app's phrase gap between them. Its top and bottom edges fade out. The verse
+   being sung grows by a transform about its middle, so the sheet keeps a
+   margin on each side for it to grow into. */
+.np-sheet {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap);
+  padding: var(--pin) 1.25rem 0;
+  outline: none;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.np-sheet::-webkit-scrollbar { display: none; }
+
+/* The rows take part in the sheet's own column, so its phrase gap sits
+   between them the way it does in the app. */
+.np-lyrics { display: contents; }
+
+.np-row { width: 100%; flex: none; }
+
+/* Every row is set at the active size's line height, so a verse growing into
+   the lead never moves the rows around it. Each verse keeps a layer of its
+   own, so growing and lagging behind the sheet never paint it again. */
+.np-verse {
+  display: flex;
+  width: 100%;
+  font-size: var(--verse);
+  line-height: var(--line);
+  font-weight: 600;
+  color: var(--ahead);
+  transform-origin: center;
+  will-change: transform;
+}
+
+.np-content {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--vpad) var(--side);
+  border-radius: var(--radius);
+}
+
+.np-primary { position: relative; }
+
+.np-base { display: block; }
+
+.np-word {
+  display: inline-block;
+  white-space: pre-wrap;
+}
+
+/* The karaoke fill: per row, a box for every letter, each carrying its own
+   lit copy clipped at the sweep's front and feathered on its own edge. */
+.np-sung {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.np-sung-row { position: absolute; left: 0; }
+
+.np-letter { position: absolute; }
+
+.np-glyph {
+  position: absolute;
+  white-space: pre;
+}
+
+.np-glyph.np-halo { color: transparent; }
+
+.np-sweep {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+}
+
+/* Backing vocals under a line: only the line being sung shows them. */
+.np-lanes {
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+}
+
+.np-lanes-inner {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+}
+
+.np-lane {
+  font-size: var(--lane);
+  line-height: var(--line);
+  color: var(--quiet);
+}
+
+.np-lane.np-lit { color: var(--foreground); }
+
+/* A long instrumental stretch between two verses, drawn as three notes
+   that fill one after another as the break is played. */
+.np-break {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  width: 100%;
+  padding: calc(var(--verse) * .45) var(--side);
+  border-radius: var(--radius);
+  color: var(--ahead);
+}
+
+.np-break svg { width: var(--verse); height: var(--verse); flex: none; }
+
+/* Where the lyrics come from, at the foot of the sheet. */
+.np-credit {
+  padding: .5rem var(--side) 0;
+  font-size: .75rem;
+  color: var(--quiet);
+}
+
+/* ---------- corner ---------- */
+
+/* The follow button that floats over the sheet once the reader scrolls it
+   away from the song. */
+.np-follow {
+  position: absolute;
+  left: 50%;
+  bottom: .75rem;
+  width: 2rem;
+  height: 1.625rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgb(80 80 80 / 40%);
+  border-radius: 999px;
+  background: #141414;
+  color: var(--foreground);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.np-follow.np-shown { opacity: 1; pointer-events: auto; }
+
+.np-follow:hover { background: #1f1f1f; }
+
+.np-icon {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+/* Leaves the player and lets the dashboard turn again while music plays on. */
+.np-leave {
+  position: absolute;
+  right: 1.25rem;
+  bottom: 0;
+  width: 2.5rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--quiet);
+  cursor: pointer;
+}
+
+.np-leave:hover { background: rgb(54 54 54 / 40%); color: var(--foreground); }
+
+/* A narrow page gives itself to the lyrics, as a narrow window does. */
+@media (orientation: portrait), (max-width: 36rem) {
+  .np-column { display: none; }
+  .np-player { padding: 0 1rem 3rem; }
+  .np-leave { right: 1rem; }
+}

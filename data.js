@@ -8,7 +8,7 @@
  *   start() / stop()
  *
  * Preview any state from the URL:
- *   ?streams=0|1|2|3|6   ?recent=0..8   ?freebox=off   ?player=off|desktop|paused   ?printer=off|pronote=off
+ *   ?streams=0|1|2|3|6   ?recent=0..8   ?freebox=off   ?player=off|desktop|paused   ?track=0..2   ?printer=off|pronote=off
  */
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
@@ -40,10 +40,26 @@ function walker({ value, mean, pull = 0.1, noise, min, max }) {
   return walk;
 }
 
+/* Demo lyrics in the shape the backend sends: start in milliseconds, with a whole
+   line in brackets as a backing vocal. The second track has no times, the third none. */
+const SUNG = [
+  [0, 'The street is quiet now'], [6400, 'and every window holds a light'], [12600, 'I follow paper lanterns down the road'],
+  [20800, 'past the houses where we used to live'], [23200, '(where we used to live)'], [33000, 'Somewhere a kettle sings'],
+  [38200, 'and someone laughs behind a door'], [51400, 'I keep your voice in every room'], [58800, 'a little louder than the rain'],
+  [65200, 'The road goes on without an end'], [72800, 'and still the lanterns find their way'], [80400, 'back to you'],
+  [92000, 'The morning finds the shutters wide'], [98000, 'and coffee cooling on the sill'], [104000, 'I trace the roads we used to walk'],
+  [112000, '(the roads we used to walk)'], [120000, 'and count the windows burning still'], [132000, 'Somewhere a curtain moves'],
+  [138000, 'and someone hums a tune I know'], [150000, 'I keep your name on every wall'],
+  [158000, 'a little brighter than the glow'], [166000, 'The evening folds the town in gold'],
+  [174000, 'and every window holds a light'], [182000, 'I follow paper lanterns down the road'],
+  [190000, 'back to you'], [200000, '(back to you)'], [212000, 'The street is quiet now'],
+  [220000, 'and every window holds a light'], [230000, 'I follow paper lanterns home'],
+];
+
 const TRACKS = [
-  { title: 'Low Tide Protocol', artist: 'Marina Vale', album: 'Salt Circuit', duration: 252, art: { style: 'sun', colors: ['#3a0a12', '#b3202b', '#ffb27a'] } },
-  { title: 'Glass Meridian', artist: 'Ostra', album: 'Northbound', duration: 318, art: { style: 'rings', colors: ['#2a0d14', '#8f2436', '#ffc6b8'] } },
-  { title: 'Paper Satellites', artist: 'Hollow Fields', album: 'Quiet Orbit', duration: 227, art: { style: 'waves', colors: ['#1f0a18', '#a62c4a', '#ffb4ac'] } },
+  { id: 'demo-1', title: 'Low Tide Protocol', artist: 'Marina Vale', album: 'Salt Circuit', duration: 252, art: { style: 'sun', colors: ['#3a0a12', '#b3202b', '#ffb27a'] }, lyrics: { synced: true, lang: 'en', lines: SUNG.map(([start, value]) => ({ start, value })) } },
+  { id: 'demo-2', title: 'Glass Meridian', artist: 'Ostra', album: 'Northbound', duration: 318, art: { style: 'rings', colors: ['#2a0d14', '#8f2436', '#ffc6b8'] }, lyrics: { synced: false, lang: 'en', lines: [{ value: 'Northbound on a line of glass' }, { value: 'where the meridian runs cold' }, { value: 'every signal fades at last' }, { value: 'and the story stays untold' }] } },
+  { id: 'demo-3', title: 'Paper Satellites', artist: 'Hollow Fields', album: 'Quiet Orbit', duration: 227, art: { style: 'waves', colors: ['#1f0a18', '#a62c4a', '#ffb4ac'] } },
 ];
 
 const APP_NAMES = [
@@ -175,9 +191,9 @@ export function createSyntheticSource() {
   const t3code = { name: 'UbuntuVM', vmState: 'running', online: true, latencyMs: 4, checkedAt: boot };
 
   const playerMode = params.get('player');
-  let trackIndex = 0;
+  let trackIndex = countParam('track', 0) % TRACKS.length;
   let player = playerMode === 'off' ? null : {
-    ...TRACKS[0],
+    ...TRACKS[trackIndex],
     source: playerMode === 'desktop' ? 'desktop' : 'navidrome',
     position: 96,
     at: boot,
@@ -353,7 +369,8 @@ export function createSyntheticSource() {
     const now = Date.now();
     if (player.position + (now - player.at) / 1000 >= player.duration) {
       trackIndex = (trackIndex + 1) % TRACKS.length;
-      player = { ...player, ...TRACKS[trackIndex], position: 0, at: now };
+      /* Built from the track alone, so a song without lyrics never keeps the last one's. */
+      player = { ...TRACKS[trackIndex], source: player.source, position: 0, at: now, playing: true, artUrl: null };
       emit('player', clone(player));
     }
   }

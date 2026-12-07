@@ -11,6 +11,14 @@ function str(v) {
   return typeof v === 'string' ? v : null;
 }
 
+/* Lyrics belong to a song, not to the source that reports it: the companion can name
+   the same track that Sonora is playing through Navidrome. */
+const fold = (v) => String(v ?? '').trim().toLowerCase();
+
+function sameSong(a, b) {
+  return Boolean(a && b) && fold(a.title) === fold(b.title) && fold(a.artist) === fold(b.artist);
+}
+
 export function createPlayer({ publish, now = () => Date.now() } = {}) {
   let desktop = null;
   let navidrome = null;
@@ -30,6 +38,7 @@ export function createPlayer({ publish, now = () => Date.now() } = {}) {
   function shape(source, r, at, playing) {
     return {
       source,
+      id: str(r.id),
       title: str(r.title),
       artist: str(r.artist),
       album: str(r.album),
@@ -38,19 +47,26 @@ export function createPlayer({ publish, now = () => Date.now() } = {}) {
       at,
       playing,
       artUrl: str(r.artUrl),
+      lyrics: r.lyrics ?? null,
     };
+  }
+
+  /* The lyrics object is cached per song by the adapter, so identity tells a new song's
+     lyrics from the same ones seen on every poll. */
+  function withLyrics(value, song) {
+    return sameSong(value, song) ? { ...value, id: song.id ?? null, lyrics: song.lyrics ?? null } : value;
   }
 
   function compute() {
     const d = liveDesktop();
     if (d) {
       const fresh = now() - d.at <= PLAYING_FRESH_MS;
-      if (fresh && d.report.playing) return shape('desktop', d.report, d.at, true);
+      if (fresh && d.report.playing) return withLyrics(shape('desktop', d.report, d.at, true), navidrome);
     }
     if (navidrome && navidrome.playing) {
       return shape('navidrome', navidrome, num(navidrome.at) ?? now(), true);
     }
-    if (d && !d.report.stopped) return shape('desktop', d.report, d.at, false);
+    if (d && !d.report.stopped) return withLyrics(shape('desktop', d.report, d.at, false), navidrome);
     if (navidrome) return shape('navidrome', navidrome, num(navidrome.at) ?? now(), false);
     return null;
   }
@@ -67,12 +83,14 @@ export function createPlayer({ publish, now = () => Date.now() } = {}) {
     if (a === null || b === null) return false;
     return (
       a.source !== b.source ||
+      a.id !== b.id ||
       a.title !== b.title ||
       a.artist !== b.artist ||
       a.album !== b.album ||
       a.duration !== b.duration ||
       a.playing !== b.playing ||
       a.artUrl !== b.artUrl ||
+      a.lyrics !== b.lyrics ||
       seeked(a, b)
     );
   }

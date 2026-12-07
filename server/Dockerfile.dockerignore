@@ -8,6 +8,8 @@
 !manifest.json
 !sw.js
 !app.js
+!nowplaying.css
+!nowplaying.js
 !live.js
 !data.js
 !assets
