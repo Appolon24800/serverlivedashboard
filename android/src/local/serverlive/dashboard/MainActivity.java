@@ -1,11 +1,13 @@
 package local.serverlive.dashboard;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
@@ -42,6 +44,10 @@ public class MainActivity extends Activity {
     private static final float SCREEN_BRIGHTNESS = 1f;
 
     private WebView webView;
+    /* Whether the dashboard is the activity in front, and whether its last pause came from the
+       screen turning off. ComputerWatchService brings the dashboard back when it is not. */
+    static volatile boolean inFront;
+    static volatile boolean pausedForScreenOff;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -200,13 +206,28 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
+        pausedForScreenOff = false;
+        dismissKeyguard();
         webView.onResume();
         webView.resumeTimers();
         hideSystemBars();
     }
 
+    /* The lock screen has no credential, so it goes as soon as the dashboard is in front.
+       The tablet is then really unlocked, and another activity can take the front without
+       leaving a lock screen behind. */
+    private void dismissKeyguard() {
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (keyguard.isKeyguardLocked()) keyguard.requestDismissKeyguard(this, null);
+    }
+
     @Override
     protected void onPause() {
+        inFront = false;
+        /* The power state changes before the screen off pauses the activity, so this tells
+           that pause from one caused by another activity taking the front. */
+        pausedForScreenOff = !getSystemService(PowerManager.class).isInteractive();
         webView.onPause();
         super.onPause();
     }

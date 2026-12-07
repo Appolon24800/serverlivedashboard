@@ -6,10 +6,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.app.admin.DevicePolicyManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -45,6 +47,8 @@ public class ComputerWatchService extends Service {
     private static final int CONNECT_TIMEOUT_MS = 1500;
     private static final long POLL_MS = 10_000L;
     private static final int MISSES_BEFORE_OFF = 3;
+    /* Checks another activity may stay in front of the dashboard before it is brought back. */
+    private static final int CHECKS_BEFORE_RETURN = 2;
     private static final String ADB_WIFI = "adb_wifi_enabled";
     /* Global setting holding the screen level: 0 turns the screen off, 1 to 255 turn it on at that brightness.
        OpenRgbListener fills it from OpenRGB. */
@@ -58,6 +62,17 @@ public class ComputerWatchService extends Service {
     private Handler handler;
     private Boolean computerOn = null;
     private int misses = 0;
+    private int awayChecks = 0;
+    /* Whether another activity has the front, kept from the moment the screen went off, and
+       whether the last check woke the screen. */
+    private boolean behind = false;
+    private boolean justWoke = false;
+    private final BroadcastReceiver screenOff = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            behind = !MainActivity.inFront && !MainActivity.pausedForScreenOff;
+        }
+    };
     private Thread wakeListener;
     private Thread rgbListener;
     private volatile boolean running = true;
@@ -94,6 +109,7 @@ public class ComputerWatchService extends Service {
         rgbListener = new Thread(new OpenRgbListener(getContentResolver()), "openrgb-listener");
         rgbListener.setDaemon(true);
         rgbListener.start();
+        registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED);
     }
 
     /* Long-polls the NAS, so an alarm request arrives at once without a constant data stream. */
@@ -165,6 +181,7 @@ public class ComputerWatchService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        unregisterReceiver(screenOff);
         wakeListener.interrupt();
         rgbListener.interrupt();
         alarms.cancel(tick);
@@ -219,8 +236,36 @@ public class ComputerWatchService extends Service {
         int level = screenLevel(getContentResolver());
         boolean wantScreen = computerOn && level != 0;
         boolean screenOn = power.isInteractive();
-        if (wantScreen && !screenOn) wakeScreen();
-        else if (!wantScreen && screenOn) lockScreen();
+        if (screenOn) behind = !MainActivity.inFront;
+        /* Only the dashboard draws over the lock screen: another activity in front leaves the
+           lock screen showing, as the system's wireless debugging page did on 2026-12-07. Take
+           the front back before the screen wakes, so no lock screen shows. Otherwise the other
+           activity may stay for two checks, or one right after a wake. */
+        boolean immediate = !screenOn || justWoke;
+        justWoke = false;
+        if (wantScreen && behind) {
+            if (immediate || ++awayChecks >= CHECKS_BEFORE_RETURN) bringDashboardBack();
+        } else {
+            awayChecks = 0;
+        }
+        if (wantScreen && !screenOn) {
+            wakeScreen();
+            justWoke = true;
+        } else if (!wantScreen && screenOn) {
+            lockScreen();
+        }
+    }
+
+    private void bringDashboardBack() {
+        awayChecks = 0;
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(getPackageName());
+        home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(home);
+            Log.i(TAG, "Dashboard brought back to the front");
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Could not bring the dashboard back: " + error.getMessage());
+        }
     }
 
     /* Returns the level sent by OpenRGB, or SCREEN_AUTO when none arrived and the screen follows the computer. */
