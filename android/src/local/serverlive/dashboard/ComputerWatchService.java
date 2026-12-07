@@ -46,7 +46,8 @@ public class ComputerWatchService extends Service {
     private static final long POLL_MS = 10_000L;
     private static final int MISSES_BEFORE_OFF = 3;
     private static final String ADB_WIFI = "adb_wifi_enabled";
-    /* Global setting written over adb: 0 turns the screen off, 1 to 255 turn it on at that brightness. */
+    /* Global setting holding the screen level: 0 turns the screen off, 1 to 255 turn it on at that brightness.
+       OpenRgbListener fills it from OpenRGB. */
     private static final String SCREEN_LEVEL = "serverlive_screen";
     static final int SCREEN_AUTO = -1;
     private static final String CHANNEL = "computer-watch";
@@ -58,6 +59,7 @@ public class ComputerWatchService extends Service {
     private Boolean computerOn = null;
     private int misses = 0;
     private Thread wakeListener;
+    private Thread rgbListener;
     private volatile boolean running = true;
     private final AlarmManager.OnAlarmListener tick = this::check;
 
@@ -89,6 +91,9 @@ public class ComputerWatchService extends Service {
         wakeListener = new Thread(this::listenForWake, "wake-listener");
         wakeListener.setDaemon(true);
         wakeListener.start();
+        rgbListener = new Thread(new OpenRgbListener(getContentResolver()), "openrgb-listener");
+        rgbListener.setDaemon(true);
+        rgbListener.start();
     }
 
     /* Long-polls the NAS, so an alarm request arrives at once without a constant data stream. */
@@ -161,6 +166,7 @@ public class ComputerWatchService extends Service {
     public void onDestroy() {
         running = false;
         wakeListener.interrupt();
+        rgbListener.interrupt();
         alarms.cancel(tick);
         thread.quitSafely();
         super.onDestroy();
@@ -217,7 +223,7 @@ public class ComputerWatchService extends Service {
         else if (!wantScreen && screenOn) lockScreen();
     }
 
-    /* Returns the level set over adb, or SCREEN_AUTO when the screen should follow the computer. */
+    /* Returns the level sent by OpenRGB, or SCREEN_AUTO when none arrived and the screen follows the computer. */
     static int screenLevel(ContentResolver resolver) {
         return Settings.Global.getInt(resolver, SCREEN_LEVEL, SCREEN_AUTO);
     }

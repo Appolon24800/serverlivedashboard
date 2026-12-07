@@ -39,7 +39,7 @@ Charts play through a small buffer behind live data at a steady speed, so uneven
 
 The tablet screen follows the desktop computer at `192.168.1.47`: on while it is on, off about 30 seconds after it stops answering. The tablet itself stays powered. The screen also turns off if the battery reaches 25%, until it recovers to 60%. On a computer, the left and right arrow keys change pages for review.
 
-The global setting `serverlive_screen` overrides this: 0 turns the screen off, and 1 to 255 turn it on at that brightness. `settings delete global serverlive_screen` returns to following the computer. [The tablet screen link](tabletscreen/README.md) sets it from an OpenRGB entry.
+The app also listens for OpenRGB on UDP port 5568. An E1.31 device in OpenRGB with one LED, universe 1, slot 1 and the tablet's address sends its colour to the tablet: black turns the screen off, and white turns it on at full brightness, with the other levels in between. The level is stored as the global setting `serverlive_screen`, and `settings delete global serverlive_screen` returns to following the computer until the next colour arrives. No script runs on the desktop.
 
 ## Run it
 
