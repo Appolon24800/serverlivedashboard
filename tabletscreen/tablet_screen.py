@@ -26,6 +26,7 @@ START_CHANNEL = int(os.environ.get("START_CHANNEL", "1"))
 STABLE_SECONDS = 0.8
 MIN_STEP = 2
 RETRY_SECONDS = 20.0
+SCAN_COOLDOWN_SECONDS = 300.0
 SETTING = "serverlive_screen"
 
 # E1.31 data packet layout (byte offsets, zero based), as sent by OpenRGB 1.1
@@ -88,6 +89,7 @@ class Tablet:
         self.ip = ip
         self.runner = runner
         self.serial = None
+        self.scanned_at = None
 
     def adb(self, *args, timeout=20):
         return self.runner(["adb", *args], capture_output=True, text=True, timeout=timeout)
@@ -103,22 +105,49 @@ class Tablet:
                 return endpoint
         return None
 
+    def scanned(self):
+        """Open TCP ports of the tablet, found with nmap."""
+        try:
+            return self.adb("nmap", "-Pn", "-p-", "--open", "-T4", self.ip, timeout=120).stdout
+        except subprocess.TimeoutExpired:
+            return ""
+
     def endpoints(self):
-        """Endpoints to try: those adb already lists for the tablet, then those mDNS advertises."""
         connected = []
-        for line in self.adb("devices").stdout.splitlines()[1:]:
+        try:
+            devices_out = self.adb("devices").stdout
+        except subprocess.TimeoutExpired:
+            devices_out = ""
+        for line in devices_out.splitlines()[1:]:
             fields = line.split()
             if fields and fields[0].startswith(self.ip + ":"):
                 connected.append(fields[0])
-        services = self.adb("mdns", "services", timeout=30).stdout
+        try:
+            services = self.adb("mdns", "services", timeout=30).stdout
+        except subprocess.TimeoutExpired:
+            services = ""
         advertised = []
         for line in services.splitlines():
             fields = line.split("\t")
             if len(fields) == 3 and fields[1] == "_adb-tls-connect._tcp" and fields[2].startswith(self.ip + ":"):
                 advertised.append(fields[2])
+        # A sleeping tablet advertises no mDNS service but still answers a port scan.
+        # The scan takes about ten seconds, so it runs at most once per cooldown.
+        now = time.monotonic()
+        if not connected and not advertised and (self.scanned_at is None or now - self.scanned_at >= SCAN_COOLDOWN_SECONDS):
+            self.scanned_at = now
+            for line in self.scanned().splitlines():
+                port, state, _ = (line.split() + ["", ""])[:3]
+                if state == "open" and "/tcp" in port:
+                    advertised.append(f"{self.ip}:{port.split('/')[0]}")
+            if advertised:
+                log.info("Port scan found the tablet on %s", ", ".join(advertised))
         for endpoint in advertised:
             if endpoint not in connected:
-                self.adb("connect", endpoint, timeout=15)
+                try:
+                    self.adb("connect", endpoint, timeout=15)
+                except subprocess.TimeoutExpired:
+                    pass
         return list(dict.fromkeys(connected + advertised))
 
     def state(self, serial):
@@ -144,6 +173,34 @@ class Tablet:
         return True
 
 
+class Controller:
+    """Applies stable levels to the tablet and retries after failures."""
+
+    def __init__(self, tablet, levels=None, retry_seconds=RETRY_SECONDS):
+        self.tablet = tablet
+        self.levels = levels or LevelFilter()
+        self.retry_seconds = retry_seconds
+        self.failed_at = None
+
+    def handle(self, level, now):
+        wanted = self.levels.offer(level, now)
+        if wanted is None:
+            return None
+        if self.failed_at is not None and now - self.failed_at < self.retry_seconds:
+            self.levels.applied = None
+            return None
+        if self.tablet.set_level(wanted):
+            self.failed_at = None
+            log.info("Screen level %d", wanted)
+            return True
+        was_reachable = self.failed_at is None
+        self.failed_at = now
+        self.levels.applied = None
+        if was_reachable:
+            log.warning("Tablet unreachable, retrying every %ds", self.retry_seconds)
+        return False
+
+
 def listen(port=LISTEN_PORT):
     socket_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     socket_.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -161,9 +218,7 @@ def main():
                         handlers=[handler, logging.StreamHandler()])
     socket_ = listen()
     log.info("Listening for universe %d, LED at slot %d, tablet %s", UNIVERSE, START_CHANNEL, TABLET_IP)
-    levels = LevelFilter()
-    tablet = Tablet()
-    failed_at = None
+    controller = Controller(Tablet())
     while True:
         try:
             packet, _ = socket_.recvfrom(2048)
@@ -172,19 +227,7 @@ def main():
         level = parse_level(packet)
         if level is None:
             continue
-        wanted = levels.offer(level, time.monotonic())
-        if wanted is None:
-            continue
-        if failed_at and time.monotonic() - failed_at < RETRY_SECONDS:
-            continue
-        if tablet.set_level(wanted):
-            failed_at = None
-            log.info("Screen level %d", wanted)
-        else:
-            failed_at = time.monotonic()
-            # Forget the level so the same one is offered again once the tablet answers.
-            levels.applied = None
-            log.warning("Tablet unreachable, retrying in %ds", RETRY_SECONDS)
+        controller.handle(level, time.monotonic())
 
 
 if __name__ == "__main__":

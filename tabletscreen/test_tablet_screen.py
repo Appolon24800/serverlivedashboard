@@ -1,7 +1,8 @@
 import subprocess
+import time
 import unittest
 
-from tablet_screen import LevelFilter, PACKET_LENGTH, Tablet, parse_level
+from tablet_screen import Controller, LevelFilter, PACKET_LENGTH, SCAN_COOLDOWN_SECONDS, Tablet, parse_level
 
 
 def sACn_packet(rgb=(0, 0, 0), universe=1, start_slot=0, sequence=0):
@@ -103,6 +104,47 @@ class TabletTests(unittest.TestCase):
         self.assertNotIn(("connect", "192.168.1.89:33429"), calls)
         self.assertEqual(tuple(calls[-1][3:]), ("settings", "put", "global", "serverlive_screen", "0"))
 
+    def test_scans_for_the_port_of_a_sleeping_tablet(self):
+        replies = {
+            ("devices",): "List of devices attached\n\n",
+            ("mdns", "services"): "List of discovered mdns services\n\n",
+            ("nmap", "-Pn", "-p-", "--open", "-T4", "192.168.1.89"): "Starting Nmap\n34727/tcp open  unknown\nNmap done: 1 host\n",
+            ("connect", "192.168.1.89:34727"): "connected to 192.168.1.89:34727",
+            ("-s", "192.168.1.89:34727", "get-state"): "device\n",
+        }
+        calls = []
+
+        def runner(args, capture_output, text, timeout):
+            calls.append(tuple(args[1:]))
+            return subprocess.CompletedProcess(args, 0, stdout=replies.get(tuple(args[1:]), "device\n"), stderr="")
+
+        tablet = Tablet(runner=runner)
+        self.assertTrue(tablet.set_level(255))
+        self.assertIn(("nmap", "-Pn", "-p-", "--open", "-T4", "192.168.1.89"), calls)
+        # Once connected, the scan is not repeated.
+        self.assertTrue(tablet.set_level(0))
+        self.assertEqual(sum(call[:4] == ("nmap", "-Pn", "-p-", "--open") for call in calls), 1)
+
+    def test_scans_again_only_after_the_cooldown(self):
+        replies = {
+            ("devices",): "List of devices attached\n\n",
+            ("mdns", "services"): "",
+            ("nmap", "-Pn", "-p-", "--open", "-T4", "192.168.1.89"): "",
+        }
+        calls = []
+
+        def runner(args, capture_output, text, timeout):
+            calls.append(tuple(args[1:]))
+            return subprocess.CompletedProcess(args, 0, stdout=replies.get(tuple(args[1:]), ""), stderr="")
+
+        tablet = Tablet(runner=runner)
+        tablet.scanned_at = time.monotonic()
+        self.assertEqual(tablet.endpoints(), [])
+        self.assertEqual(sum(call[:1] == ("nmap",) for call in calls), 0)
+        tablet.scanned_at -= SCAN_COOLDOWN_SECONDS
+        self.assertEqual(tablet.endpoints(), [])
+        self.assertEqual(sum(call[:1] == ("nmap",) for call in calls), 1)
+
     def test_reports_failure_when_nothing_answers(self):
         replies = {
             ("devices",): "List of devices attached\n\n",
@@ -113,6 +155,35 @@ class TabletTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, stdout=replies.get(tuple(args[1:]), ""), stderr="")
 
         self.assertFalse(Tablet(runner=runner).set_level(0))
+
+
+class ControllerTests(unittest.TestCase):
+    def test_retries_same_level_after_cooldown_when_tablet_returns(self):
+        class FakeTablet:
+            def __init__(self):
+                self.reachable = False
+                self.calls = []
+
+            def set_level(self, level):
+                self.calls.append(level)
+                return self.reachable
+
+        tablet = FakeTablet()
+        controller = Controller(tablet, LevelFilter(stable_seconds=0.8), retry_seconds=20.0)
+        self.assertIsNone(controller.handle(0, 0.0))
+        self.assertFalse(controller.handle(0, 1.0))
+        self.assertEqual(tablet.calls, [0])
+        # Keepalive packets during cooldown must not lock in the failed level.
+        self.assertIsNone(controller.handle(0, 2.0))
+        self.assertIsNone(controller.handle(0, 10.0))
+        self.assertEqual(tablet.calls, [0])
+        # Once the cooldown passes and the tablet answers, the same level is applied.
+        tablet.reachable = True
+        self.assertTrue(controller.handle(0, 21.0))
+        self.assertEqual(tablet.calls, [0, 0])
+        # Subsequent identical keepalive packets do not re-send.
+        self.assertIsNone(controller.handle(0, 22.0))
+        self.assertEqual(tablet.calls, [0, 0])
 
 
 if __name__ == "__main__":

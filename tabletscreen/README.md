@@ -29,3 +29,5 @@ during testing, so a connection lost during sleep may need the screen
 woken another way first.
 
 Tests: `python3 -m unittest discover -s tabletscreen`.
+
+When adb lists nothing and mDNS advertises nothing, which is the case for a sleeping tablet after the desktop restarts, the script scans the TCP ports of the tablet with `nmap` and connects to the one that answers. The scan runs at most once every five minutes while a level is waiting. `nmap` must be installed on the desktop.
