@@ -1,15 +1,16 @@
 /* Now playing: the page that holds the dashboard while music plays.
 
-   Layout numbers, motion and the lyrics' karaoke maths follow the Sonora app as
-   its web prototype carries them: springs stepped with gpui's analytic
-   propagator, spans from `ui::Motion`, and the karaoke maths of
-   `crates/views/src/chrome/aside.rs`. The ambient field is ported from the
-   app's `waves.wgsl`, with its colours taken from the cover.
+   Layout numbers and motion follow the Sonora app as its web prototype carries
+   them: springs stepped with gpui's analytic propagator and spans from
+   `ui::Motion`. The ambient field is ported from the app's `waves.wgsl`, with
+   its colours taken from the cover.
 
    Two things differ from the prototype, so that a whole song stays light on the
-   tablet: the active verse grows by a transform, so its letters are measured
-   once and never again, and the karaoke copies are only built for the verses
-   around the one being sung. app.js switches to this page when playback starts. */
+   tablet: the active verse grows by a transform, so nothing in it is placed
+   again while it grows, and the fill is plain. Each visual line of a verse has
+   one copy of its words, shown from the left as the song reaches it, where the
+   app's letters rise, swell and glow. app.js switches to this page when
+   playback starts. */
 
 const clamp = (value, least, most) => Math.min(Math.max(value, least), most);
 
@@ -64,29 +65,6 @@ const COLUMN_BELOW = 1.5;
 const PACE_HEADROOM = 2;
 const PACE_LEAST = 10;
 const PACE_LAG = 0.4;
-const LETTER_RISE = 0.07;
-const RISE_LEAST = 1.1;
-const RISE_STEP = 0.125;
-const GLOW_SHORT = 0.6;
-const GLOW_LONG = 1.2;
-const GLOW = 0.25;
-const GLOW_BLUR = 0.14;
-const GLOW_BLUR_LEAST = 4;
-const GLOW_LONGEST = 2.2;
-const GLOW_MOST = 0.35;
-const GLOW_SEE = 0.12;
-const GLOW_FADE = 0.4;
-const SWELL_SHORT = 1.5;
-const SWELL_LONG = 2.5;
-const SWELL = 0.1;
-const SWELL_ROOM = 0.1;
-const BASELINE = 0.35;
-const SWELL_SETTLE = 0.7;
-const SWELL_GROW = 0.5;
-const SWELL_SPREAD = 0.35;
-const SWELL_WAVE = 0.15;
-const SLICE_BLEED = 0.5;
-const SIZE_STEP = 0.125;
 const INSTRUMENTAL_BREAK = 5;
 const SETTLE = 4;
 
@@ -105,12 +83,6 @@ const SING_CHAR = 0.068;
 const SING_SHARE = 0.25;
 // A whole line in brackets this close behind a verse is its backing vocal.
 const LANE_WINDOW = 12;
-
-// Karaoke copies are kept for this many verses around the one being sung. They
-// are prepared a few letters per calm frame, so no verse change pays for its own.
-const WINDOW_BEHIND = 3;
-const WINDOW_AHEAD = 4;
-const LETTERS_PER_FRAME = 8;
 
 // ---------- motion ----------
 
@@ -592,14 +564,6 @@ function songOf(lyrics, duration) {
   const breaks = [];
   lines.forEach((line, index) => {
     line.words = wordsFor(line, index === lines.length - 1);
-    line.plan = {
-      fragments: line.words.map((word) => word.text),
-      spoken: line.words.map((_, at) => at),
-      widths: [],
-      rows: [],
-      cells: [],
-      letters: [],
-    };
     const before = index === 0 ? 0 : lines[index - 1].end;
     if (line.start - before >= INSTRUMENTAL_BREAK) breaks.push({ before: index, start: before, end: line.start });
   });
@@ -662,7 +626,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     departedAt: -1,
     now: 0,
     verse: 27,
-    letterSize: 27,
     lineHeight: 36.25,
     soft: 32.4,
     pin: 0,
@@ -672,7 +635,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     flying: false,
     flew: true,
     lastFrame: 0,
-    rise: 0,
     drift: 0,
     lastHaze: -1,
     idle: 0,
@@ -723,11 +685,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     line.content = content;
     line.primary = primary;
     line.base = base;
-    line.sung = sung;
-    line.sungRows = [];
-    line.built = false;
-    line.building = null;
-    line.primed = false;
+    Object.assign(line, { row, content, primary, base, sung, rows: [], shown: false });
     return row;
   };
 
@@ -822,7 +780,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     const fadeBy = verse * VERSE_FADE;
 
     state.verse = verse;
-    state.letterSize = verse;
     state.lineHeight = (verse + ACTIVE_VERSE_GROWTH) * LEADING;
     state.soft = verse * REVEAL;
     state.pin = Math.max(sheet.clientHeight * PIN, 72);
@@ -835,15 +792,14 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     root.setProperty('--vpad', `${verse * VERSE_PADDING}px`);
     root.setProperty('--fade', `${fadeBy}px`);
     root.setProperty('--soft', `${state.soft}px`);
-    root.setProperty('--glow', `${Math.max(verse * GLOW_BLUR, GLOW_BLUR_LEAST)}px`);
     root.setProperty('--pin', `${state.pin}px`);
 
     const mask = maskGradient(fadeBy);
     sheet.style.maskImage = mask;
     sheet.style.webkitMaskImage = mask;
 
-    /* Letters are placed in pixels, so a new size means measuring again. */
-    song.lines.forEach(dropLine);
+    /* The copies lie on the words, so a new size means placing them again. */
+    buildSung();
     makeRoom();
     updateHaze(true);
     pinNow();
@@ -856,121 +812,37 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     sheet.style.paddingBottom = `${Math.max(sheet.clientHeight * (1 - PIN) - tail, 72)}px`;
   };
 
-  // ---------- measuring the sheet ----------
+  // ---------- the sung copy ----------
 
-  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-
-  const letterRects = (word) => {
-    const node = word.firstChild;
-    if (!node || node.nodeType !== Node.TEXT_NODE) return [];
-    const value = node.textContent;
-    const range = document.createRange();
-    const out = [];
-    for (const part of segmenter.segment(value)) {
-      range.setStart(node, part.index);
-      range.setEnd(node, part.index + part.segment.length);
-      const rect = range.getBoundingClientRect();
-      out.push({ text: part.segment, left: rect.left, width: rect.width });
-    }
-    return out;
-  };
-
-  /* One container per visual row of the verse, with every letter's place. */
-  const measureLine = (line) => {
-    /* A verse that lags or grows is transformed; its letters are placed untransformed. */
-    style(line.row, 'transform', 'none');
-    const origin = line.primary.getBoundingClientRect();
-    const plan = line.plan;
-    const byTop = new Map();
-    [...line.base.children].forEach((wordEl, fragment) => {
-      const rect = wordEl.getBoundingClientRect();
-      const top = Math.round(wordEl.offsetTop);
-      if (!byTop.has(top)) byTop.set(top, { fragments: [], cells: [], letters: [], width: 0 });
-      const row = byTop.get(top);
-      row.fragments.push(fragment);
-      plan.widths.push(rect.width);
-      for (const letter of letterRects(wordEl)) {
-        row.cells.push({ x: letter.left - origin.left, f: fragment });
-        row.letters.push(letter.text);
-        row.width = Math.max(row.width, letter.left - origin.left + letter.width);
-      }
+  /* Each visual line of a verse carries a copy of its words, in the text's own
+     font so that it lies exactly over them, shown from the left as the song
+     reaches it. A copy is one element per line, so every verse has its own from
+     the start and nothing is prepared while the song runs. */
+  const buildSung = () => {
+    song.lines.forEach((line) => {
+      const words = [...line.base.children];
+      line.sung.replaceChildren();
+      line.rows = [];
+      if (!line.windows) return;
+      const byTop = new Map();
+      words.forEach((word, fragment) => {
+        const top = Math.round(word.offsetTop);
+        if (!byTop.has(top)) byTop.set(top, []);
+        byTop.get(top).push(fragment);
+      });
+      [...byTop.keys()].sort((a, b) => a - b).forEach((top) => {
+        const clip = el('span', 'np-lit');
+        clip.style.top = `${top}px`;
+        const row = { clip, words: byTop.get(top), boxes: [], reach: -1 };
+        row.words.forEach((fragment) => {
+          const word = words[fragment];
+          clip.append(el('span', 'np-word', line.words[fragment].text));
+          row.boxes.push([word.offsetLeft, word.offsetLeft + word.offsetWidth]);
+        });
+        line.sung.append(clip);
+        line.rows.push(row);
+      });
     });
-    const tops = [...byTop.keys()].sort((a, b) => a - b);
-    plan.rows = tops.map((top) => byTop.get(top).fragments);
-    plan.cells = tops.map((top) => byTop.get(top).cells);
-    plan.letters = tops.map((top) => byTop.get(top).letters);
-    plan.tops = tops;
-    plan.widthsByRow = tops.map((top) => byTop.get(top).width);
-    // The row's transform is placed again on the next frame.
-    line.row.$style.transform = null;
-    // The letter boxes are added a few per frame from here.
-    line.sung.replaceChildren();
-    line.sungRows = plan.tops.map((top) => {
-      const container = el('div', 'np-sung-row');
-      container.style.top = `${top}px`;
-      line.sung.append(container);
-      return { container, letters: [] };
-    });
-    line.building = { row: 0, cell: 0 };
-  };
-
-  /* One letter's box, built the way the app's `risen_row` builds one: a halo,
-     the letter itself, the fully lit copy and the swept copy clipped at the
-     fill's front. */
-  const letterBox = (glyph, bleed, container) => {
-    const holder = el('span', 'np-letter');
-    holder.style.top = `${-bleed}px`;
-    holder.style.bottom = `${-bleed}px`;
-    const copy = (className) => {
-      const span = el('span', `np-glyph ${className}`.trim());
-      span.textContent = glyph;
-      span.style.top = `${bleed}px`;
-      holder.append(span);
-      return span;
-    };
-    const halo = copy('np-halo');
-    const plain = copy('');
-    const full = copy('np-full');
-    const sweep = el('span', 'np-sweep');
-    const swept = copy('');
-    sweep.append(swept);
-    holder.append(sweep);
-    container.append(holder);
-    return { holder, halo, plain, full, sweep, swept, mask: '' };
-  };
-
-  /* Adds up to `count` letter boxes of a verse being built. Returns true once
-     the verse is complete. */
-  const growLine = (line, count) => {
-    const bleed = state.verse * SLICE_BLEED;
-    while (count > 0 && line.building) {
-      const { row, cell } = line.building;
-      const glyphs = line.plan.letters[row];
-      if (cell >= glyphs.length) {
-        line.building = row + 1 < line.plan.rows.length ? { row: row + 1, cell: 0 } : null;
-        continue;
-      }
-      line.sungRows[row].letters.push(letterBox(glyphs[cell], bleed, line.sungRows[row].container));
-      line.building.cell += 1;
-      count -= 1;
-    }
-    if (line.building) return false;
-    line.built = true;
-    return true;
-  };
-
-  /* A verse far from the one being sung shows its plain text only, so a long
-     song keeps a small number of letter boxes in the page. */
-  const dropLine = (line) => {
-    if (!line.built && !line.building) return;
-    line.sung.replaceChildren();
-    line.sungRows = [];
-    line.building = null;
-    line.built = false;
-    line.primed = false;
-    Object.assign(line.plan, { widths: [], rows: [], cells: [], letters: [], tops: [], widthsByRow: [] });
-    line.base.style.color = '';
-    line.sung.style.display = '';
   };
 
   // ---------- karaoke maths ----------
@@ -1006,36 +878,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     if (at < start) return 0;
     if (at >= end) return 1;
     return clamp((at - start) / Math.max(end - start, 1e-6), 0, 1);
-  };
-
-  const rising = (start, end, at) => {
-    const held = end - start;
-    const span = Math.max(held, RISE_LEAST);
-    const progress = progressBetween(start, start + span, at);
-    return 1 - (1 - progress) * (1 - progress);
-  };
-
-  const glowing = (start, end, held, at) => {
-    const weight = clamp((held - GLOW_SHORT) / (GLOW_LONG - GLOW_SHORT), 0, 1);
-    if (weight <= 0 || at < start) return 0;
-    const sung = end - start;
-    const fadeBy = Math.min(sung / 3, GLOW_FADE);
-    const gone = easeInOut(progressBetween(end, end + fadeBy, at));
-    const longer = easeInOut(clamp((held - GLOW_LONG) / (GLOW_LONGEST - GLOW_LONG), 0, 1));
-    const swell = easeInOut(progressBetween(start, start + sung / 2, at));
-    return (GLOW * weight + (GLOW_MOST - GLOW) * longer * swell) * (1 - gone);
-  };
-
-  const swelling = (start, end, held, at, letter, letters) => {
-    const weight = easeInOut(clamp((held - SWELL_SHORT) / (SWELL_LONG - SWELL_SHORT), 0, 1));
-    if (weight <= 0) return 0;
-    const sung = end - start;
-    const along = letter / Math.max(letters, 1);
-    const from = start + sung * (SWELL_SPREAD * along);
-    const grow = easeInOut(progressBetween(from, from + sung * SWELL_GROW, at));
-    const settleFrom = end + SWELL_WAVE * along;
-    const settle = easeInOut(progressBetween(settleFrom, settleFrom + SWELL_SETTLE, at));
-    return SWELL * weight * grow * (1 - settle);
   };
 
   /* A monotone curve through every key, with slopes that ease to zero at the
@@ -1081,181 +923,45 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     );
   };
 
-  /* How far the fill has reached across one row at `position`. */
-  const revealed = (line, index, position, fadeBy) => {
-    const widths = line.plan.widths;
+  /* How far the fill has reached across one visual line at `position`. The front
+     leads the word it has reached by its soft edge, which leaves each letter
+     whole by the time the voice is on it. */
+  const revealed = (line, row, position) => {
     const keys = [];
     const key = (at, reach) => {
       const last = keys[keys.length - 1];
       if (last && at <= last[0]) last[1] = Math.max(last[1], reach);
       else keys.push([at, Math.max(reach, last ? last[1] : 0)]);
     };
-    let offset = 0;
-    for (const word of line.plan.rows[index]) {
-      const from = offset;
-      offset += widths[word] || 0;
-      const window = line.windows[word];
-      if (!window) continue;
-      const [begin, end] = window;
-      const span = Math.max(end - Math.min(begin, end), 0);
-      key(begin, from);
-      key(begin + span, offset);
-    }
-    const front = monotone(keys, position);
-    const reach = offset > 0 ? front * ((offset + fadeBy) / offset) : 0;
-    return { shown: reach > 0, width: reach, share: 1, soft: fadeBy, timed: front, rowWidth: offset };
+    row.words.forEach((fragment, index) => {
+      const window = line.windows[fragment];
+      if (!window) return;
+      key(window[0], row.boxes[index][0]);
+      key(window[0] + Math.max(window[1] - window[0], 0), row.boxes[index][1]);
+    });
+    const end = keys.length ? keys[keys.length - 1][1] : 0;
+    return end > 0 ? monotone(keys, position) * ((end + state.soft) / end) : 0;
   };
 
+  /* The verse being sung keeps its copy; the one it just left fades out with it. */
   const updateSung = () => {
-    const position = state.position;
-    paintSung(song.lines.map((line) => [line, primaryKaraokeVisible(line, position)]), position);
-  };
-
-  /* Paints the karaoke of the given verses, each with whether it shows. */
-  const paintSung = (verses, position) => {
-    state.rise = letterRise();
-    const bleed = state.verse * SLICE_BLEED;
-    const size = state.letterSize;
-    verses.forEach(([line, visible]) => {
-      if (!line.built) return;
-      // The letters stand in for the base text while they are drawn, the way
-      // `risen_row` keeps an invisible copy only for the row's layout.
-      line.base.style.color = visible ? 'transparent' : '';
-      line.sung.style.display = visible ? '' : 'none';
-      if (!visible) return;
-      // The lit copies fade out once the line is left behind; the letters
-      // themselves stay in the line's own shade.
-      const fadeOut = 1 - primaryKaraokeFade(line, position);
-      line.plan.rows.forEach((_, index) => {
-        const row = line.sungRows[index];
-        const reveal = revealed(line, index, position, state.soft);
-        const marks = marksOf(line, index, reveal);
-        row.letters.forEach((letter, cell) => {
-          const mark = marks[cell];
-          if (!mark) return;
-          // A swollen letter is drawn at the size it has grown to rather than
-          // scaled, and its box is the letter's own box at that size.
-          const drawn = mark.grown > 0
-            ? (Math.round((size * (1 + mark.grown)) / SIZE_STEP) * SIZE_STEP) / size
-            : 1;
-          const width = mark.end - mark.start;
-          const reached = reveal.width - mark.start;
-          const glow = reveal.shown && width > 0
-            ? mark.glow * easeInOut(clamp((reveal.timed - mark.start) / width, 0, 1))
-            : 0;
-          const lit = [250, 250, 250, fadeOut * (1 - GLOW_SEE * Math.min(glow / GLOW_MOST, 1))];
-          const near = mark.anchor + (mark.start - mark.anchor) * (1 + mark.grown);
-          const lift = state.rise * mark.share + size * BASELINE * (drawn - 1);
-          const inner = bleed * drawn;
-          const full = reveal.shown && reached - reveal.soft >= width + bleed;
-          const partly = reveal.shown && !full && reached > -bleed;
-
-          style(letter.holder, 'left', `${near}px`);
-          style(letter.holder, 'width', `${(width + bleed * 2) * drawn}px`);
-          style(letter.holder, 'transform', lift > 0 ? `translateY(${-lift}px)` : '');
-          for (const glyph of [letter.halo, letter.plain, letter.full, letter.swept]) {
-            style(glyph, 'left', `${inner}px`);
-            style(glyph, 'fontSize', `${size * drawn}px`);
-          }
-          style(letter.halo, 'display', glow > 0 ? '' : 'none');
-          if (glow > 0) {
-            const blur = Math.max(state.verse * GLOW_BLUR, GLOW_BLUR_LEAST) * drawn;
-            letter.halo.style.textShadow = `0 0 ${blur}px rgba(250, 250, 250, ${glow * fadeOut})`;
-          }
-          style(letter.full, 'display', full ? '' : 'none');
-          if (full) letter.full.style.color = css(lit);
-          style(letter.sweep, 'display', partly ? '' : 'none');
-          if (partly) {
-            style(letter.sweep, 'width', `${(reached + bleed) * drawn}px`);
-            const mask = `linear-gradient(to right, #000 calc(100% - ${reveal.soft * drawn}px), transparent 100%)`;
-            if (letter.mask !== mask) {
-              letter.mask = mask;
-              letter.sweep.style.maskImage = mask;
-              letter.sweep.style.webkitMaskImage = mask;
-            }
-            letter.swept.style.color = css(lit);
-          }
-        });
+    song.lines.forEach((line) => {
+      const active = state.active === line.index;
+      const departing = state.departing === line.index;
+      if (line.shown !== (active || departing)) {
+        line.shown = active || departing;
+        line.sung.style.display = line.shown ? '' : 'none';
+      }
+      if (!line.shown) return;
+      line.sung.style.opacity = String(active ? 1 : ramp(state.departedAt));
+      line.rows.forEach((row) => {
+        const reach = revealed(line, row, state.position);
+        if (reach !== row.reach) {
+          row.reach = reach;
+          row.clip.style.width = `${reach}px`;
+        }
       });
     });
-  };
-
-  const letterRise = () =>
-    Math.max(Math.round(state.verse * LETTER_RISE * (window.devicePixelRatio || 1)), 1) / (window.devicePixelRatio || 1);
-
-  // risen_row's marks: every letter's place and how it moves at `position`.
-  // Each word is one span of the line, so each word is one syllable.
-  const marksOf = (line, index, reveal) => {
-    const cells = line.plan.cells[index];
-    const moments = line.moments;
-    const spanOf = (word) => {
-      const start = moments[word]?.[0];
-      const end = moments[word]?.[1];
-      return start === undefined || end === undefined ? null : [start, end, end - start];
-    };
-    const riseOf = (word) => {
-      const span = spanOf(word);
-      return span ? rising(span[0], span[1], state.position) : 0;
-    };
-    const glowOf = (word) => {
-      const span = spanOf(word);
-      return span ? glowing(span[0], span[1], span[2], state.position) : 0;
-    };
-    const swells = (word) => {
-      const span = spanOf(word);
-      return span ? span[2] > SWELL_SHORT : false;
-    };
-    const swellOf = (word, letter, letters) => {
-      const span = spanOf(word);
-      return span ? swelling(span[0], span[1], span[2], state.position, letter, letters) : 0;
-    };
-
-    const marks = [];
-    let at = 0;
-    while (at < cells.length) {
-      const word = cells[at].f;
-      let count = 1;
-      while (at + count < cells.length && cells[at + count].f === word) count++;
-      const end = at + count;
-      const from = cells[at].x;
-      const reach = cells[end] ? cells[end].x : reveal.rowWidth;
-      const anchor = end >= cells.length ? from : (from + reach) / 2;
-      const share = moving() ? Math.round(riseOf(word) * riseSteps()) / riseSteps() : 0;
-      const big = swells(word);
-      const glow = glowOf(word);
-      const room = end >= cells.length
-        ? 1
-        : Math.min((SWELL_ROOM * 2 * state.letterSize) / Math.max(reach - from, 1) / SWELL, 1);
-      for (let cell = at; cell < end; cell++) {
-        marks.push({
-          start: cells[cell].x,
-          end: cells[cell + 1] ? cells[cell + 1].x : reveal.rowWidth,
-          anchor,
-          share,
-          glow,
-          grown: big ? room * swellOf(word, cell - at, count) : 0,
-        });
-      }
-      at = end;
-    }
-    return marks;
-  };
-
-  const moving = () => state.rise > 0;
-  const riseSteps = () =>
-    Math.max(Math.ceil((state.rise * (window.devicePixelRatio || 1)) / RISE_STEP), 1);
-
-  const primaryKaraokeVisible = (line, position) => {
-    if (state.active === line.index) return true;
-    return position >= line.start && position < line.end + karaokeTail();
-  };
-
-  /* How long a sung line keeps its lit copy after it ends. */
-  const karaokeTail = () => Math.max(PACE_LAG + SWELL_SETTLE + SWELL_WAVE, CONTROL);
-
-  const primaryKaraokeFade = (line, position) => {
-    if (state.active === line.index) return 0;
-    return progressBetween(line.end, line.end + CONTROL, position);
   };
 
   // ---------- pacing ----------
@@ -1280,7 +986,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     song.lines.forEach((line) => {
       const windows = line.words.map((_, index) => karaokeWindow(line.start, line.words, index));
       line.windows = pacedWindows(windows, line.words, state.pace);
-      line.moments = line.windows;
     });
   };
 
@@ -1329,7 +1034,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
         grow = 1 - ramp(state.departedAt);
         colour = mix(shade(line, true), shade(line, false), 1 - grow);
       }
-      // The verse grows by a transform, so its letters are never placed again.
+      // The verse grows by a transform, so nothing in it is placed again.
       // Rows at rest are not written to: a long song has many of them.
       line.grow = 1 + growth * grow;
       style(line.row, 'color', css(colour));
@@ -1507,70 +1212,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     style(row.row, 'transform', shift || grow !== 1 ? `translateY(${shift}px) scale(${grow})` : '');
   };
 
-  // ---------- the window of built verses ----------
-
-  const inWindow = (index) => {
-    const at = state.active ?? -1;
-    return index < at ? at - index <= WINDOW_BEHIND : index - at <= WINDOW_AHEAD;
-  };
-
-  /* Keeps the verses around the one being sung ready. The verse being sung is
-     always completed at once. The others are prepared one small step per calm
-     frame, so no frame carries a whole verse: first a verse already being
-     built, then the nearest one still missing, then the letters of a finished
-     one, which are placed before their verse ever shows them. */
-  const pump = () => {
-    if (!song.timed) return;
-    const at = state.active ?? -1;
-    const current = song.lines[at];
-    if (current && !current.built) {
-      if (!current.building) measureLine(current);
-      growLine(current, Infinity);
-      primeLine(current);
-    } else if (calm()) {
-      const pending = song.lines.findIndex((line, index) => line.building && inWindow(index));
-      if (pending !== -1) {
-        growLine(song.lines[pending], LETTERS_PER_FRAME);
-      } else {
-        const next = nearestMissing(at);
-        if (next) {
-          measureLine(next);
-          growLine(next, LETTERS_PER_FRAME);
-        } else {
-          const fresh = song.lines.find((line, index) => line.built && !line.primed && inWindow(index));
-          if (fresh) primeLine(fresh);
-        }
-      }
-    }
-    song.lines.forEach((line, index) => {
-      if (!inWindow(index)) dropLine(line);
-    });
-  };
-
-  /* The sheet has settled and no verse is growing into the lead. */
-  const calm = () =>
-    !state.flying && !(state.active !== null && state.active !== undefined && state.now - state.arrivedAt < BASE);
-
-  /* The verse in the window, closest to the one being sung, that has not been started. */
-  const nearestMissing = (at) => {
-    for (let distance = 1; distance <= Math.max(WINDOW_AHEAD, WINDOW_BEHIND); distance++) {
-      for (const [index, reach] of [[at + distance, WINDOW_AHEAD], [at - distance, WINDOW_BEHIND]]) {
-        const line = song.lines[index];
-        if (index >= 0 && distance <= reach && line && !line.built && !line.building) return line;
-      }
-    }
-    return null;
-  };
-
-  /* Places a finished verse's letters once, as if its first moment had come, so
-     the frame where it starts to sing has nothing left to place. */
-  const primeLine = (line) => {
-    paintSung([[line, true]], line.start);
-    line.base.style.color = '';
-    line.sung.style.display = 'none';
-    line.primed = true;
-  };
-
   // ---------- the track ----------
 
   const setText = (node, value) => {
@@ -1674,7 +1315,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     }
     update();
     followStep(Math.min(dt, 0.064));
-    pump();
     raf = requestAnimationFrame(frame);
   };
 
@@ -1727,8 +1367,8 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     if (laidOut) layout();
   };
   window.addEventListener('resize', relayout);
-  /* Letters are placed from the text metrics, so they are placed again once
-     the font is in. */
+  /* The sung copies lie on the words, so they are placed again once the
+     font is in. */
   document.fonts?.ready.then(relayout);
 
   follow.addEventListener('click', repin);

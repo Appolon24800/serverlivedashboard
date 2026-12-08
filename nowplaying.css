@@ -12,7 +12,6 @@
   --vpad: 4.05px;
   --fade: 33.75px;
   --soft: 32.4px;
-  --glow: 4px;
   --pin: 25vh;
   --radius: .375rem;
   --cover: 23rem;
@@ -199,7 +198,8 @@
 
 /* Every row is set at the active size's line height, so a verse growing into
    the lead never moves the rows around it. Each verse keeps a layer of its
-   own, so growing and lagging behind the sheet never paint it again. */
+   own, so growing and lagging behind the sheet never paint it again. The
+   words are inline blocks, which is what the sung copy lies on. */
 .np-verse {
   display: flex;
   width: 100%;
@@ -230,8 +230,9 @@
   white-space: pre-wrap;
 }
 
-/* The karaoke fill: per row, a box for every letter, each carrying its own
-   lit copy clipped at the sweep's front and feathered on its own edge. */
+/* The karaoke fill: each visual line of a verse has a copy of its words in white,
+   in the text's own font so that it lies over them, clipped from the left as the
+   song reaches it. Its front is soft: the mask fades out over the last of its width. */
 .np-sung {
   position: absolute;
   left: 0;
@@ -241,23 +242,17 @@
   pointer-events: none;
 }
 
-.np-sung-row { position: absolute; left: 0; }
-
-.np-letter { position: absolute; }
-
-.np-glyph {
-  position: absolute;
-  white-space: pre;
-}
-
-.np-glyph.np-halo { color: transparent; }
-
-.np-sweep {
+.np-lit {
   position: absolute;
   left: 0;
-  top: 0;
-  bottom: 0;
+  display: block;
+  width: 0;
+  height: var(--line);
   overflow: hidden;
+  white-space: nowrap;
+  color: var(--foreground);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - var(--soft)), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--soft)), transparent 100%);
 }
 
 /* Backing vocals under a line: only the line being sung shows them. */
