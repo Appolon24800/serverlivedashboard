@@ -39,11 +39,26 @@ const VEIL = 0.3;
 const HAZE_STEP = 0.25;
 const HAZE_LEAST = 0.3;
 const REVEAL = 1.2;
-const LYRICS_FRAME = { width: 1152, height: 648 };
+/* The lyrics scale from the panel they have: this many rows fill its height, and this
+   many verse sizes across its width leave room for about thirty characters a line. */
+const LYRICS_ROWS = 10;
+const LYRICS_ACROSS = 17;
 const LYRICS_FRAME_MOST = 2;
 const TITLE = 1.69;
 const BODY = 1;
 const REM = 16;
+/* The cover's column. The cover fills the height the column has left, keeps at most this
+   share of the page, and never exceeds this many rem. Its title, artist and progress line
+   follow the cover's scale, of which COVER_BASE make the design cover. */
+const COVER_MARGIN = 1.5;
+const COVER_SHARE = 0.38;
+const COVER_MOST = 32.5;
+const COVER_BASE = 23;
+/* What the column holds beside the cover, in covers' scales, as nowplaying.css lays it
+   out: a gap, the title, the artist, a gap, the track and the times. */
+const COLUMN_BESIDE_COVER = 1.25 + 1.5 * 1.2 + 0.25 + 0.875 * 1.2 + 1.25 + 0.25 + 0.25 + 0.6875 * 1.2;
+/* The page's padding under the column, in rem, as nowplaying.css sets it. */
+const COLUMN_BELOW = 1.5;
 
 // Karaoke.
 const PACE_HEADROOM = 2;
@@ -495,6 +510,13 @@ const bare = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const backstage = (text) => /^[([].*[)\]]$/.test(text);
 const seconds = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? ms / 1000 : null);
 
+/* A line that says the track has no words. A lyrics provider answers an instrumental
+   track with a sheet of nothing else, as the Navidrome lyrics plugin does. */
+const wordless = (text) => {
+  const words = bare(text).toLowerCase();
+  return words === '' || words.includes('instrumental');
+};
+
 /* Without word timings, each word takes a share of the line from its length
    and its vowels, and the last word of a song holds its note. */
 function wordsOf(text, start, end, hold) {
@@ -538,6 +560,10 @@ function songOf(lyrics, duration) {
     parts: Array.isArray(line.part) && line.part.length ? line.part : null,
   }));
   if (!raw.length) return { timed: false, lines: [], breaks: [], end: duration || 0 };
+  /* A sheet of nothing but such lines is the song's whole answer. */
+  if (raw.every((line) => wordless(line.text))) {
+    return { timed: false, lines: [], breaks: [], end: duration || 0, wordless: true };
+  }
   const timed = lyrics.synced === true && raw.every((line) => line.start !== null);
   if (!timed) {
     return {
@@ -611,7 +637,8 @@ function style(node, property, value) {
   }
 }
 
-function createNowPlaying(page, { player: read, onLeave }) {
+/* `sourceNow` is the clock that dates the player's position: the source's, not this device's. */
+function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   const sheet = page.querySelector('.np-sheet');
   const lyrics = page.querySelector('.np-lyrics');
   const follow = page.querySelector('.np-follow');
@@ -622,6 +649,7 @@ function createNowPlaying(page, { player: read, onLeave }) {
   const elapsed = page.querySelector('.np-elapsed');
   const total = page.querySelector('.np-total');
   const panel = page.querySelector('.np-panel');
+  const vacancy = page.querySelector('.np-vacancy');
   const ambient = createAmbient(page.querySelector('.np-ambient'));
 
   const state = {
@@ -744,8 +772,17 @@ function createNowPlaying(page, { player: read, onLeave }) {
 
   // ---------- sizes ----------
 
-  const frameScale = () =>
-    clamp(Math.min(page.clientWidth / LYRICS_FRAME.width, page.clientHeight / LYRICS_FRAME.height), 1, LYRICS_FRAME_MOST);
+  /* One verse with the gap after it, at the design size. */
+  const VERSE_BASE = Math.round(BASE_TEXT * TITLE) + FULLSCREEN_VERSE_GROWTH;
+
+  const frameScale = (rem) => {
+    const row = (VERSE_BASE + ACTIVE_VERSE_GROWTH) * LEADING + VERSE_BASE * VERSE_GAP;
+    return clamp(
+      Math.min(panel.clientHeight / (LYRICS_ROWS * row), panel.clientWidth / (LYRICS_ACROSS * VERSE_BASE)),
+      1,
+      (LYRICS_FRAME_MOST * rem) / REM,
+    );
+  };
 
   /* The sheet's top and bottom edges fade out through a mask. */
   const maskGradient = (fadeBy) => {
@@ -764,8 +801,24 @@ function createNowPlaying(page, { player: read, onLeave }) {
   const layout = () => {
     if (!page.clientWidth || !page.clientHeight) return;
     const root = page.style;
-    const frame = frameScale();
-    const verse = (Math.round(BASE_TEXT * TITLE) + FULLSCREEN_VERSE_GROWTH) * frame;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || REM;
+
+    /* The cover column. The prototype kept room for transport controls; the dashboard cannot
+       steer the player, so the cover takes the column's whole height instead, and the lyrics
+       take the width that is left. */
+    const cover = Math.max(
+      Math.min(
+        (page.clientHeight - (COLUMN_BELOW + 2 * COVER_MARGIN) * rem) / (1 + COLUMN_BESIDE_COVER / COVER_BASE),
+        page.clientWidth * COVER_SHARE,
+        COVER_MOST * rem,
+      ),
+      96,
+    );
+    root.setProperty('--cover', `${cover}px`);
+    root.setProperty('--unit', `${cover / COVER_BASE}px`);
+
+    const frame = frameScale(rem);
+    const verse = VERSE_BASE * frame;
     const fadeBy = verse * VERSE_FADE;
 
     state.verse = verse;
@@ -788,12 +841,6 @@ function createNowPlaying(page, { player: read, onLeave }) {
     const mask = maskGradient(fadeBy);
     sheet.style.maskImage = mask;
     sheet.style.webkitMaskImage = mask;
-
-    /* The cover column. The prototype kept room for transport controls; the
-       dashboard cannot steer the player, so that room goes to the cover. */
-    const meta = Math.round(BASE_TEXT * TITLE * 1.2) + REM * 0.25 + Math.round(BASE_TEXT * BODY * 1.2);
-    const room = page.clientHeight - meta - REM * 3.5;
-    root.setProperty('--cover', `${Math.max(Math.min(room * 0.66, page.clientWidth * 0.34, 520), 96)}px`);
 
     /* Letters are placed in pixels, so a new size means measuring again. */
     song.lines.forEach(dropLine);
@@ -1565,6 +1612,7 @@ function createNowPlaying(page, { player: read, onLeave }) {
   const setLyrics = (lyrics, duration) => {
     lyricsSeen = lyrics;
     song = lyrics ? songOf(lyrics, duration) : { timed: false, lines: [], breaks: [], end: duration || 0 };
+    vacancy.hidden = !song.wordless;
     buildSheet();
     buildKaraoke();
     layout();
@@ -1616,8 +1664,8 @@ function createNowPlaying(page, { player: read, onLeave }) {
     state.now = now;
     const player = read();
     if (player) {
-      // Navidrome dates the position it reports, so the position advances from there.
-      const advance = player.playing ? (Date.now() - player.at) / 1000 : 0;
+      // The source dates the position it reports, so the position advances on the source's clock.
+      const advance = player.playing ? (sourceNow() - player.at) / 1000 : 0;
       state.position = clamp((player.position ?? 0) + advance, 0, song.end || player.duration || Infinity);
       if (player.playing && !reducedMotion.matches) {
         state.drift += dt;
@@ -1684,7 +1732,6 @@ function createNowPlaying(page, { player: read, onLeave }) {
   document.fonts?.ready.then(relayout);
 
   follow.addEventListener('click', repin);
-  page.querySelector('.np-leave').addEventListener('click', onLeave);
   sheet.addEventListener('wheel', unpin, { passive: true });
   sheet.addEventListener('touchmove', unpin, { passive: true });
   sheet.addEventListener('scroll', () => updateHaze(false));

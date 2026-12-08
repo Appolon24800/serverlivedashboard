@@ -5,6 +5,36 @@ const STREAM_CHECK_MS = 3000;
 const STREAM_SILENCE_MS = 15_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/* What the server publishes is dated with the server's clock, and a device's own clock need
+   not agree with it: the dashboard tablet's was 450 ms behind the server's one evening and
+   190 ms ahead the next day. Every system sample carries the server's time when it was taken,
+   so each one gives the difference between the two clocks, a little short of it by the time
+   the sample took and spent on the way. The largest of the recent readings is the closest. */
+const CLOCK_WINDOW_MS = 30_000;
+const CLOCK_STEP_MS = 50;
+
+function createClock({ wall = () => Date.now(), steady = () => performance.now() } = {}) {
+  let readings = [];
+  let last = null;
+  let ahead = 0;
+  return {
+    note(serverTime) {
+      const now = wall();
+      const since = steady();
+      /* The device's clock was set, so every earlier reading is of another clock. */
+      if (last && Math.abs(now - last.now - (since - last.since)) > CLOCK_STEP_MS) readings = [];
+      last = { now, since };
+      readings = readings.filter((reading) => since - reading.since <= CLOCK_WINDOW_MS);
+      readings.push({ since, value: serverTime - now });
+      ahead = Math.max(...readings.map((reading) => reading.value));
+    },
+    /* The server's time, as near as the readings tell: the device's own until one has. */
+    now() {
+      return wall() + ahead;
+    },
+  };
+}
+
 export async function createLiveSource(base, onWaiting = () => {}) {
   const root = new URL(base.endsWith('/') ? base : `${base}/`, location.href).href.slice(0, -1);
   const absolute = (url) => (typeof url === 'string' && url.startsWith('/') ? root + url : url);
@@ -46,6 +76,7 @@ export async function createLiveSource(base, onWaiting = () => {}) {
   });
 
   const listeners = new Set();
+  const clock = createClock();
   let events = null;
   let watchdog = null;
   let lastEventAt = 0;
@@ -87,12 +118,16 @@ export async function createLiveSource(base, onWaiting = () => {}) {
     TOPICS.forEach((topic) => stream.addEventListener(topic, (event) => {
       lastEventAt = Date.now();
       receivedDuringCatchUp?.add(topic);
-      deliver(topic, JSON.parse(event.data));
+      const data = JSON.parse(event.data);
+      if (topic === 'system' && data && Number.isFinite(data.t)) clock.note(data.t);
+      deliver(topic, data);
     }));
   }
 
   return {
     live: true,
+    /* The clock the published times are dated with. */
+    now: clock.now,
     snapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

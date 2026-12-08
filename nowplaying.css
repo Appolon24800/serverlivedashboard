@@ -1,6 +1,7 @@
 /* Now playing: the Sonora look inside the dashboard's page area.
-   Every rule is scoped to the page, so none of it reaches the other pages.
-   nowplaying.js sets the custom properties that depend on the page's size. */
+   The classes are this page's own, except np-title and np-artist, which the Home and
+   Media player panels use as well: their rules are scoped to the page.
+   nowplaying.js sets --cover, --unit and the lyrics sizes from the page's size. */
 
 .page-now {
   --verse: 27px;
@@ -15,6 +16,8 @@
   --pin: 25vh;
   --radius: .375rem;
   --cover: 23rem;
+  /* The cover's own scale: 1rem when the cover has its design size. */
+  --unit: 1rem;
   /* The lyric shades. */
   --quiet: rgb(250 250 250 / 56%);
   --ahead: rgb(250 250 250 / 33.6%);
@@ -39,7 +42,7 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  padding: 0 2rem 1.625rem;
+  padding: 0 2rem 1.5rem;
 }
 
 .np-stage {
@@ -55,13 +58,15 @@
 
 /* ---------- cover and meta ---------- */
 
+/* The column is as wide as its cover; the lyrics take the rest of the page. */
 .np-column {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1.25rem;
-  flex: 1;
+  gap: calc(var(--unit) * 1.25);
+  flex: none;
+  width: var(--cover);
   min-width: 0;
   height: 100%;
 }
@@ -93,36 +98,39 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: .25rem;
+  gap: calc(var(--unit) * .25);
   width: 100%;
   min-width: 0;
 }
 
-.np-title,
-.np-artist {
+/* Scoped, because the Home and Media pages give their own player panel the same classes. */
+.page-now .np-title,
+.page-now .np-artist {
   max-width: 100%;
+  margin: 0;
   overflow: hidden;
+  letter-spacing: normal;
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-shadow: 0 2px 8px rgb(11 11 11 / 45%);
 }
 
-.np-title { font-size: 1.5rem; font-weight: 600; line-height: 1.2; }
+.page-now .np-title { font-size: calc(var(--unit) * 1.5); font-weight: 600; line-height: 1.2; }
 
-.np-artist { font-size: .875rem; color: var(--quiet); }
+.page-now .np-artist { font-size: calc(var(--unit) * .875); color: var(--quiet); line-height: 1.2; }
 
 /* Playback as a plain progress line: the dashboard cannot steer the player. */
 .np-progress {
   display: flex;
   flex-direction: column;
-  gap: .25rem;
-  width: min(100%, 26.25rem);
+  gap: calc(var(--unit) * .25);
+  width: 100%;
 }
 
 .np-track {
   position: relative;
-  height: .25rem;
+  height: calc(var(--unit) * .25);
   border-radius: 999px;
   background: rgb(145 145 145 / 30%);
 }
@@ -138,7 +146,8 @@
 .np-times {
   display: flex;
   justify-content: space-between;
-  font-size: .6875rem;
+  font-size: calc(var(--unit) * .6875);
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--quiet);
 }
@@ -272,6 +281,28 @@
 
 .np-lane.np-lit { color: var(--foreground); }
 
+/* ---------- a song without words ---------- */
+
+/* Centred where the lyrics would be: an icon at low opacity and a line under it. */
+.np-vacancy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--verse) * .9);
+  color: var(--quiet);
+  font-size: var(--lane);
+  line-height: 1.25;
+  text-align: center;
+  pointer-events: none;
+}
+
+.np-vacancy[hidden] { display: none; }
+
+.np-vacancy .np-icon { width: calc(var(--verse) * 3); height: calc(var(--verse) * 3); opacity: .35; }
+
 /* A long instrumental stretch between two verses, drawn as three notes
    that fill one after another as the break is played. */
 .np-break {
@@ -332,29 +363,8 @@
   flex: none;
 }
 
-/* Leaves the player and lets the dashboard turn again while music plays on. */
-.np-leave {
-  position: absolute;
-  right: 1.25rem;
-  bottom: 0;
-  width: 2.5rem;
-  height: 2rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--quiet);
-  cursor: pointer;
-}
-
-.np-leave:hover { background: rgb(54 54 54 / 40%); color: var(--foreground); }
-
 /* A narrow page gives itself to the lyrics, as a narrow window does. */
 @media (orientation: portrait), (max-width: 36rem) {
   .np-column { display: none; }
-  .np-player { padding: 0 1rem 3rem; }
-  .np-leave { right: 1rem; }
+  .np-player { padding: 0 1rem 2.5rem; }
 }

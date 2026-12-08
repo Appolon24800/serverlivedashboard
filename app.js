@@ -1171,7 +1171,7 @@ let scrollTimer = null;
 let holdingAlert = false;
 /* While music plays, the dashboard stays on the player. */
 let holdingNow = false;
-/* The leave button, or an arrow key, gives the dashboard back until playback stops. */
+/* An arrow key gives the dashboard back until playback stops. The page has no button for it. */
 let nowDismissed = false;
 let nowWasPlaying = false;
 let nowPauseTimer = null;
@@ -1355,7 +1355,7 @@ function navigate(index) {
 }
 
 /* Arrow keys are only for reviewing pages from a computer. On the player they
-   also hand the dashboard back, as the leave button does. */
+   also hand the dashboard back, which is the only way off it while music plays. */
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
   if (currentPage === NOW_PAGE) leaveNow(false);
@@ -2069,7 +2069,7 @@ function updatePlaybackTime() {
   const { player } = state;
   if (!player || (currentPage !== HOME_PAGE && currentPage !== MEDIA_PAGE)) return;
   const page = pageEls[currentPage];
-  const elapsed = player.playing ? (Date.now() - player.at) / 1000 : 0;
+  const elapsed = player.playing ? (source.now() - player.at) / 1000 : 0;
   const position = Math.min(player.position + elapsed, player.duration || Infinity);
   const progress = player.duration ? position / player.duration : 0;
   setProgress(page.querySelector('[data-wave]'), progress);
@@ -2216,7 +2216,7 @@ function leaveNow(move) {
   if (move && currentPage === NOW_PAGE) navigate(nextPage());
 }
 
-const nowPage = createNowPlaying($('page-now'), { player: () => state.player, onLeave: () => leaveNow(true) });
+const nowPage = createNowPlaying($('page-now'), { player: () => state.player, now: () => source.now() });
 
 /* ---------- Data wiring ---------- */
 const handlers = {
@@ -2331,8 +2331,11 @@ window.dashboard = {
   navigate,
   config: CONFIG,
   player: (value) => handlers.player(value),
+  /* Leaves the player as an arrow key does. */
   leavePlayer: () => leaveNow(true),
   holdingPlayer: () => ({ holdingNow, nowDismissed, page: currentPage }),
+  /* How far the source's clock is ahead of this device's, in milliseconds. */
+  clockAhead: () => source.now() - Date.now(),
 };
 
 /* The Android app already bundles every file, so it needs no offline worker. */

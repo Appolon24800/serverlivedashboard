@@ -8,7 +8,7 @@
  *   start() / stop()
  *
  * Preview any state from the URL:
- *   ?streams=0|1|2|3|6   ?recent=0..8   ?freebox=off   ?player=off|desktop|paused   ?track=0..2   ?printer=off|pronote=off
+ *   ?streams=0|1|2|3|6   ?recent=0..8   ?freebox=off   ?player=off|desktop|paused   ?track=0..3   ?printer=off|pronote=off
  */
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
@@ -60,6 +60,8 @@ const TRACKS = [
   { id: 'demo-1', title: 'Low Tide Protocol', artist: 'Marina Vale', album: 'Salt Circuit', duration: 252, art: { style: 'sun', colors: ['#3a0a12', '#b3202b', '#ffb27a'] }, lyrics: { synced: true, lang: 'en', lines: SUNG.map(([start, value]) => ({ start, value })) } },
   { id: 'demo-2', title: 'Glass Meridian', artist: 'Ostra', album: 'Northbound', duration: 318, art: { style: 'rings', colors: ['#2a0d14', '#8f2436', '#ffc6b8'] }, lyrics: { synced: false, lang: 'en', lines: [{ value: 'Northbound on a line of glass' }, { value: 'where the meridian runs cold' }, { value: 'every signal fades at last' }, { value: 'and the story stays untold' }] } },
   { id: 'demo-3', title: 'Paper Satellites', artist: 'Hollow Fields', album: 'Quiet Orbit', duration: 227, art: { style: 'waves', colors: ['#1f0a18', '#a62c4a', '#ffb4ac'] } },
+  /* Answered as the lyrics plugin answers a song without words. */
+  { id: 'demo-4', title: 'Meridian Drift', artist: 'Ostra', album: 'Northbound', duration: 196, art: { style: 'rings', colors: ['#2a0d14', '#8f2436', '#ffc6b8'] }, lyrics: { synced: false, lang: 'en', lines: [{ value: 'Instrumental' }] } },
 ];
 
 const APP_NAMES = [
@@ -449,6 +451,8 @@ export function createSyntheticSource() {
 
   return {
     live: false,
+    /* The clock its published times are dated with: this device's. */
+    now: Date.now,
     snapshot: () => clone({ history, system, pools, apps, t3code, player, streams, recent, freebox, usage, hub, hubHistory, markets, weather, duolingo, pronote, cs2, printer, commits, git }),
     subscribe(listener) {
       listeners.add(listener);
