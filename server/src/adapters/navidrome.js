@@ -91,14 +91,16 @@ function create(ctx) {
       }
       line.value = item.value != null ? text(item.value) : (line.part || []).map((part) => part.value).join('');
       return line;
-    }).filter((line) => line.value.trim() !== '');
+    });
+    const nonEmpty = lines.filter((line) => line.value.trim() !== '');
     /* A synced line without a time cannot be placed, so it is left out. */
-    const placed = timed ? lines.filter((line) => typeof line.start === 'number') : lines;
-    if (!lines.length) return null;
+    const placed = timed ? nonEmpty.filter((line) => typeof line.start === 'number') : [];
+    if (!nonEmpty.length) return null;
+    const synced = timed && placed.length > 0;
     return {
-      synced: timed && placed.length > 0,
+      synced,
       lang: typeof group.lang === 'string' ? group.lang : null,
-      lines: timed && placed.length ? placed : lines,
+      lines: synced ? placed : lines,
     };
   }
 

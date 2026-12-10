@@ -6,6 +6,8 @@
 .page-now {
   --verse: 27px;
   --lane: 14px;
+  --plain: 16px;
+  --rest: 72px;
   --line: 36.25px;
   --gap: 16.2px;
   --side: 12.15px;
@@ -28,6 +30,8 @@
   border-radius: var(--shape-xl);
   background: #0b0b0b;
   color: var(--foreground);
+  font-family: "Roboto", "Noto Sans CJK JP", "Noto Sans CJK SC", "Noto Sans CJK KR", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+  font-synthesis-weight: auto;
 }
 
 .page-now *,
@@ -125,21 +129,26 @@
   flex-direction: column;
   gap: calc(var(--unit) * .25);
   width: 100%;
+  contain: layout style;
 }
 
 .np-track {
   position: relative;
   height: calc(var(--unit) * .25);
   border-radius: 999px;
+  overflow: hidden;
   background: rgb(145 145 145 / 30%);
 }
 
 .np-fill {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 0;
+  inset: 0;
+  width: 100%;
   border-radius: 999px;
   background: var(--foreground);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
 }
 
 .np-times {
@@ -161,6 +170,7 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
+  contain: layout style;
 }
 
 /* A new song's lyrics fade in over the ones before them. */
@@ -189,6 +199,38 @@
 }
 
 .np-sheet::-webkit-scrollbar { display: none; }
+
+/* Plain lyrics sit in one readable column with Sonora's rest margin at top and bottom. */
+.np-sheet.np-plain-sheet {
+  gap: 0;
+  padding-top: var(--rest);
+}
+
+.np-plain {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  width: 100%;
+  padding: 0 var(--side);
+  font-size: var(--plain);
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--foreground);
+  will-change: transform;
+  contain: layout style;
+}
+
+.np-plain-line {
+  width: 100%;
+  overflow-wrap: break-word;
+}
+
+.np-plain-gap {
+  height: .75em;
+  flex: none;
+}
+
+.np-plain-sheet .np-credit { padding-top: 1.25rem; }
 
 /* The rows take part in the sheet's own column, so its phrase gap sits
    between them the way it does in the app. */

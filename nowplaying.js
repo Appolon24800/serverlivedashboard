@@ -27,6 +27,10 @@ const BASE = 0.2;
 const PIN = 0.25;
 const FULLSCREEN_VERSE_GROWTH = 3;
 const ACTIVE_VERSE_GROWTH = 2;
+const PLAIN_LYRICS_GROWTH = 1.15;
+const PLAIN_REST_PAD = 72;
+const PLAIN_TAIL = 10;
+const PLAIN_STEP = 2;
 const VERSE_GAP = 0.6;
 const VERSE_PADDING = 0.15;
 const VERSE_SIDE_PADDING = 0.45;
@@ -489,13 +493,61 @@ const wordless = (text) => {
   return words === '' || words.includes('instrumental');
 };
 
-/* Without word timings, each word takes a share of the line from its length
-   and its vowels, and the last word of a song holds its note. */
+/* Wide CJK characters wrap and sweep individually, keeping closing punctuation
+   and small tsu attached to the preceding glyph, matching Sonora's verse.rs. */
+const isWide = (char) => {
+  const code = char.codePointAt(0);
+  return (
+    (code >= 0x2E80 && code <= 0x303E) ||
+    (code >= 0x3041 && code <= 0x33FF) ||
+    (code >= 0x3400 && code <= 0x4DBF) ||
+    (code >= 0x4E00 && code <= 0x9FFF) ||
+    (code >= 0xA000 && code <= 0xA4CF) ||
+    (code >= 0xAC00 && code <= 0xD7AF) ||
+    (code >= 0xF900 && code <= 0xFAFF) ||
+    (code >= 0xFF00 && code <= 0xFF60)
+  );
+};
+const CJK_ATTACH_RIGHT = new Set([...'、。，．！？：；」』）】〉》〕・ー…々ゝゞっッ']);
+const CJK_ATTACH_LEFT = new Set([...'「『（【〈《〔']);
+const canSplitCjk = (left, right) =>
+  isWide(left) && isWide(right) && !CJK_ATTACH_RIGHT.has(right) && !CJK_ATTACH_LEFT.has(left);
+
+function splitFragments(text) {
+  const chars = [...text];
+  const fragments = [];
+  let start = 0;
+  let spacing = false;
+  let previous = null;
+  for (let index = 0; index < chars.length; index++) {
+    const ch = chars[index];
+    if (/\s/.test(ch)) {
+      spacing = true;
+    } else if (spacing || (previous !== null && canSplitCjk(previous, ch))) {
+      fragments.push(chars.slice(start, index).join(''));
+      start = index;
+      spacing = false;
+    }
+    previous = ch;
+  }
+  if (start < chars.length) fragments.push(chars.slice(start).join(''));
+  return fragments;
+}
+
+/* One CJK character carries roughly a syllable (~2.6 Latin letters) for pacing. */
+const weightedLength = (text) => {
+  let total = 0;
+  for (const ch of text.trim()) total += isWide(ch) ? 2.6 : 1;
+  return Math.max(total, 1);
+};
+
+/* Without word timings, each fragment takes a share of the line from its length
+   and its vowels, and the last fragment of a song holds its note. */
 function wordsOf(text, start, end, hold) {
-  const parts = text.match(/\S+\s*/g) || [];
+  const parts = splitFragments(text);
   const weights = parts.map((part) => {
     const vowels = (part.match(/[aeiouy]+/gi) || []).length;
-    return Math.max(part.trim().length, 1) + vowels * 0.5;
+    return weightedLength(part) + vowels * 0.5;
   });
   if (hold && weights.length) weights[weights.length - 1] *= 2.2;
   const total = weights.reduce((sum, value) => sum + value, 0) || 1;
@@ -511,13 +563,31 @@ function wordsOf(text, start, end, hold) {
 function wordsFor(line, hold) {
   const parts = line.parts;
   if (parts && parts.length) {
-    const words = parts.map((part, index) => ({
+    const rawWords = parts.map((part, index) => ({
       text: part.value,
       start: part.start / 1000,
       end: index + 1 < parts.length ? parts[index + 1].start / 1000 : line.end,
     }));
     /* Word timings only help when they spell the line, spaces included. */
-    if (bare(words.map((word) => word.text).join('')) === line.text) return words;
+    if (bare(rawWords.map((word) => word.text).join('')) === line.text) {
+      const expanded = [];
+      rawWords.forEach((word) => {
+        const fragments = splitFragments(word.text);
+        if (fragments.length <= 1) {
+          expanded.push(word);
+          return;
+        }
+        const weights = fragments.map((frag) => weightedLength(frag));
+        const total = weights.reduce((sum, value) => sum + value, 0) || 1;
+        let at = word.start;
+        fragments.forEach((frag, index) => {
+          const length = (Math.max(word.end - word.start, 0) * weights[index]) / total;
+          expanded.push({ text: frag, start: at, end: at + length });
+          at += length;
+        });
+      });
+      return expanded;
+    }
   }
   return wordsOf(line.text, line.start, line.end, hold);
 }
@@ -526,7 +596,9 @@ function wordsFor(line, hold) {
    their word timings, the breaks between them, and where the song ends. Lyrics
    without times become a plain list. */
 function songOf(lyrics, duration) {
-  const raw = (lyrics?.lines ?? []).map((line) => ({
+  const source = lyrics?.lines ?? [];
+  const raw = source.map((line) => ({
+    rawValue: String(line.value ?? ''),
     text: bare(line.value),
     start: seconds(line.start),
     parts: Array.isArray(line.part) && line.part.length ? line.part : null,
@@ -538,12 +610,22 @@ function songOf(lyrics, duration) {
   }
   const timed = lyrics.synced === true && raw.every((line) => line.start !== null);
   if (!timed) {
+    /* Plain lyrics can arrive either one line per entry or with embedded newlines;
+       split on line breaks and collapse repeated blank lines into one stanza gap. */
+    const split = [];
+    raw.forEach((line) => {
+      line.rawValue.split(/\r?\n/).forEach((part) => {
+        const clean = bare(part);
+        if (clean) split.push(clean);
+        else if (split.length && split[split.length - 1] !== '') split.push('');
+      });
+    });
+    while (split.length && split[split.length - 1] === '') split.pop();
     return {
       timed: false,
-      end: 0,
+      end: duration || 0,
       breaks: [],
-      lines: raw.filter((line) => line.text)
-        .map((line, index) => ({ index, text: line.text, words: [{ text: line.text, start: 0, end: 0 }], lanes: [] })),
+      lines: split.map((text, index) => ({ index, text, words: [], lanes: [] })),
     };
   }
   const end = duration || raw[raw.length - 1].start + 10;
@@ -558,7 +640,7 @@ function songOf(lyrics, duration) {
       return;
     }
     const room = nextStart(index) - line.start;
-    const sung = Math.min(room, SING_LEAD + line.text.length * SING_CHAR + room * SING_SHARE);
+    const sung = Math.min(room, SING_LEAD + weightedLength(line.text) * SING_CHAR + room * SING_SHARE);
     lines.push({ ...line, index: lines.length, end: line.start + sung, words: [], lanes: [] });
   });
   const breaks = [];
@@ -632,6 +714,12 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     pace: Infinity,
     follow: { position: 0, velocity: 0 },
     seen: 0,
+    plainShift: 0,
+    plainGliding: false,
+    plainMoved: false,
+    viewHeight: 0,
+    maxScroll: 0,
+    drifting: false,
     flying: false,
     flew: true,
     lastFrame: 0,
@@ -640,6 +728,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     idle: 0,
   };
   let song = { timed: false, lines: [], breaks: [], end: 0 };
+  let plainEl = null;
   let trackKey = '';
   let lyricsSeen;
   let artKey = '';
@@ -707,11 +796,29 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
 
   const buildSheet = () => {
     const fragment = document.createDocumentFragment();
-    song.lines.forEach((line) => {
-      const brk = song.breaks.find((item) => item.before === line.index);
-      if (brk) fragment.append(breakRow(brk));
-      fragment.append(verseRow(line));
-    });
+    const plain = !song.timed && song.lines.length > 0;
+    sheet.classList.toggle('np-plain-sheet', plain);
+    plainEl = null;
+    if (plain) {
+      const body = el('div', 'np-plain');
+      song.lines.forEach((line) => {
+        if (line.text === '') {
+          const gap = el('div', 'np-plain-gap');
+          gap.setAttribute('aria-hidden', 'true');
+          body.append(gap);
+        } else {
+          body.append(el('div', 'np-plain-line', line.text));
+        }
+      });
+      plainEl = body;
+      fragment.append(body);
+    } else {
+      song.lines.forEach((line) => {
+        const brk = song.breaks.find((item) => item.before === line.index);
+        if (brk) fragment.append(breakRow(brk));
+        fragment.append(verseRow(line));
+      });
+    }
     if (song.lines.length) fragment.append(creditRow());
     lyrics.replaceChildren(fragment);
     Object.assign(state, {
@@ -722,6 +829,11 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       departedAt: -1,
       lastHaze: -1,
       follow: { position: 0, velocity: 0 },
+      seen: 0,
+      plainShift: 0,
+      plainGliding: false,
+      plainMoved: false,
+      drifting: false,
       pinned: true,
     });
     follow.classList.remove('np-shown');
@@ -784,8 +896,11 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     state.soft = verse * REVEAL;
     state.pin = Math.max(sheet.clientHeight * PIN, 72);
 
+    const lane = Math.round(BASE_TEXT * BODY) * frame;
     root.setProperty('--verse', `${verse}px`);
-    root.setProperty('--lane', `${Math.round(BASE_TEXT * BODY) * frame}px`);
+    root.setProperty('--lane', `${lane}px`);
+    root.setProperty('--plain', `${Math.round(lane * PLAIN_LYRICS_GROWTH)}px`);
+    root.setProperty('--rest', `${PLAIN_REST_PAD}px`);
     root.setProperty('--line', `${state.lineHeight}px`);
     root.setProperty('--gap', `${verse * VERSE_GAP}px`);
     root.setProperty('--side', `${verse * VERSE_SIDE_PADDING}px`);
@@ -806,10 +921,20 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   };
 
   const makeRoom = () => {
-    const rows = lyrics.children;
-    const last = rows[rows.length - 1];
-    const tail = last ? last.getBoundingClientRect().height : 0;
-    sheet.style.paddingBottom = `${Math.max(sheet.clientHeight * (1 - PIN) - tail, 72)}px`;
+    if (!song.timed) {
+      sheet.style.paddingBottom = `${PLAIN_REST_PAD}px`;
+    } else {
+      const rows = lyrics.children;
+      const last = rows[rows.length - 1];
+      const tail = last ? last.getBoundingClientRect().height : 0;
+      sheet.style.paddingBottom = `${Math.max(sheet.clientHeight * (1 - PIN) - tail, 72)}px`;
+    }
+    state.viewHeight = sheet.clientHeight;
+    state.maxScroll = Math.max(sheet.scrollHeight - state.viewHeight, 0);
+    if (song.timed) {
+      song.lines.forEach((line) => { line.top = line.row.offsetTop; });
+      song.breaks.forEach((brk) => { brk.top = brk.row.offsetTop; });
+    }
   };
 
   // ---------- the sung copy ----------
@@ -819,6 +944,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
      reaches it. A copy is one element per line, so every verse has its own from
      the start and nothing is prepared while the song runs. */
   const buildSung = () => {
+    if (!song.timed) return;
     song.lines.forEach((line) => {
       const words = [...line.base.children];
       line.sung.replaceChildren();
@@ -833,12 +959,24 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       [...byTop.keys()].sort((a, b) => a - b).forEach((top) => {
         const clip = el('span', 'np-lit');
         clip.style.top = `${top}px`;
-        const row = { clip, words: byTop.get(top), boxes: [], reach: -1 };
+        const row = { clip, words: byTop.get(top), boxes: [], keys: [], end: 0, reach: -1 };
         row.words.forEach((fragment) => {
           const word = words[fragment];
           clip.append(el('span', 'np-word', line.words[fragment].text));
           row.boxes.push([word.offsetLeft, word.offsetLeft + word.offsetWidth]);
         });
+        const key = (at, reach) => {
+          const last = row.keys[row.keys.length - 1];
+          if (last && at <= last[0]) last[1] = Math.max(last[1], reach);
+          else row.keys.push([at, Math.max(reach, last ? last[1] : 0)]);
+        };
+        row.words.forEach((fragment, index) => {
+          const window = line.windows[fragment];
+          if (!window) return;
+          key(window[0], row.boxes[index][0]);
+          key(window[0] + Math.max(window[1] - window[0], 0), row.boxes[index][1]);
+        });
+        row.end = row.keys.length ? row.keys[row.keys.length - 1][1] : 0;
         line.sung.append(clip);
         line.rows.push(row);
       });
@@ -860,7 +998,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     return [start, end];
   };
 
-  const lettersIn = (word) => Math.max([...word.text.trim()].length, 1);
+  const lettersIn = (word) => weightedLength(word.text);
 
   const pacedWindows = (windows, words, pace) => {
     if (!Number.isFinite(pace)) return windows;
@@ -926,22 +1064,8 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   /* How far the fill has reached across one visual line at `position`. The front
      leads the word it has reached by its soft edge, which leaves each letter
      whole by the time the voice is on it. */
-  const revealed = (line, row, position) => {
-    const keys = [];
-    const key = (at, reach) => {
-      const last = keys[keys.length - 1];
-      if (last && at <= last[0]) last[1] = Math.max(last[1], reach);
-      else keys.push([at, Math.max(reach, last ? last[1] : 0)]);
-    };
-    row.words.forEach((fragment, index) => {
-      const window = line.windows[fragment];
-      if (!window) return;
-      key(window[0], row.boxes[index][0]);
-      key(window[0] + Math.max(window[1] - window[0], 0), row.boxes[index][1]);
-    });
-    const end = keys.length ? keys[keys.length - 1][1] : 0;
-    return end > 0 ? monotone(keys, position) * ((end + state.soft) / end) : 0;
-  };
+  const revealed = (row, position) =>
+    (row.end > 0 ? monotone(row.keys, position) * ((row.end + state.soft) / row.end) : 0);
 
   /* The verse being sung keeps its copy; the one it just left fades out with it. */
   const updateSung = () => {
@@ -953,9 +1077,9 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
         line.sung.style.display = line.shown ? '' : 'none';
       }
       if (!line.shown) return;
-      line.sung.style.opacity = String(active ? 1 : ramp(state.departedAt));
+      style(line.sung, 'opacity', active ? 1 : ramp(state.departedAt));
       line.rows.forEach((row) => {
-        const reach = revealed(line, row, state.position);
+        const reach = Math.round(revealed(row, state.position) * 4) / 4;
         if (reach !== row.reach) {
           row.reach = reach;
           row.clip.style.width = `${reach}px`;
@@ -982,6 +1106,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   };
 
   const buildKaraoke = () => {
+    if (!song.timed) return;
     state.pace = paceLimit();
     song.lines.forEach((line) => {
       const windows = line.words.map((_, index) => karaokeWindow(line.start, line.words, index));
@@ -1038,6 +1163,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       // Rows at rest are not written to: a long song has many of them.
       line.grow = 1 + growth * grow;
       style(line.row, 'color', css(colour));
+      if (!state.flying && !state.drifting) place(line);
     });
     if (state.departing !== null && state.now - state.departedAt >= BASE) state.departing = null;
   };
@@ -1070,15 +1196,20 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   // ---------- the instrumental rows ----------
 
   const updateBreaks = () => {
+    if (!song.breaks.length) return;
     const quiet = [250, 250, 250, QUIET * AHEAD];
     const lit = [250, 250, 250, 1];
     const past = css([250, 250, 250, QUIET * PAST]);
     song.breaks.forEach((brk) => {
       const progress = progressBetween(brk.start, brk.end, state.position);
       brk.icons.forEach((icon, index) => {
-        icon.style.color = state.position >= brk.end
-          ? past
-          : css(mix(quiet, lit, clamp(progress * 3 - index, 0, 1)));
+        style(
+          icon,
+          'color',
+          state.position >= brk.end
+            ? past
+            : css(mix(quiet, lit, clamp(progress * 3 - index, 0, 1))),
+        );
       });
     });
   };
@@ -1086,21 +1217,20 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   // ---------- haze ----------
 
   const updateHaze = (force) => {
+    if (!song.timed) return;
     const top = sheet.scrollTop;
     if (!force && top === state.lastHaze) return;
     state.lastHaze = top;
-    const view = sheet.clientHeight;
-    /* Lyrics without times are a plain list: nothing in them is out of reach. */
-    const clear = !song.timed;
-    song.lines.forEach((line) => haze(line.row, top, view, clear || state.active === line.index, line.row));
-    song.breaks.forEach((brk) => haze(brk.el, top, view, state.breaking === brk, brk.row));
+    const view = state.viewHeight || sheet.clientHeight;
+    song.lines.forEach((line) => haze(line.row, line.top ?? line.row.offsetTop, top, view, state.active === line.index, line.row));
+    song.breaks.forEach((brk) => haze(brk.el, brk.top ?? brk.row.offsetTop, top, view, state.breaking === brk, brk.row));
   };
 
   /* Verses away from the pin soften and dim. Rows out of sight carry no filter
      and are marked so, which also keeps them from lagging behind the sheet:
      the compositor then has only the visible verses to blur and to move. */
-  const haze = (element, scrollTop, view, active, moved) => {
-    const top = element.offsetTop - scrollTop;
+  const haze = (element, rowTop, scrollTop, view, active, moved) => {
+    const top = rowTop - scrollTop;
     moved.near = top >= -state.lineHeight * 3 && top < view;
     if (!moved.near) {
       style(element, 'filter', '');
@@ -1124,12 +1254,45 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
 
   // ---------- following ----------
 
-  const maxScroll = () => Math.max(sheet.scrollHeight - sheet.clientHeight, 0);
+  const maxScroll = () => state.maxScroll;
+
+  const plainDue = (player) => {
+    const reach = state.maxScroll;
+    const total = player?.duration || song.end;
+    if (reach <= 0 || !total) return 0;
+    const span = Math.max(total - PLAIN_TAIL, 0);
+    const along = span <= 0 ? 1 : clamp(state.position / span, 0, 1);
+    return reach * along;
+  };
+
+  /* Whole pixels go to sheet.scrollTop so native scrolling stays in sync;
+     the sub-pixel remainder rides on the GPU transform so slow motion stays
+     fluid at 90 Hz without integer-pixel stepping. */
+  const setPlainScroll = (position) => {
+    const clamped = clamp(position, 0, state.maxScroll);
+    const whole = Math.floor(clamped);
+    const frac = clamped - whole;
+    if (whole !== state.seen) {
+      sheet.scrollTop = whole;
+      state.seen = sheet.scrollTop;
+    }
+    if (plainEl) {
+      style(plainEl, 'transform', frac >= 0.001 ? `translate3d(0, ${(-frac).toFixed(3)}px, 0)` : '');
+    }
+  };
 
   const pinNow = () => {
+    if (!song.timed) {
+      if (!song.lines.length) return;
+      const target = clamp(plainDue(read()) + (state.pinned ? 0 : state.plainShift), 0, state.maxScroll);
+      setPlainScroll(target);
+      state.follow = { position: target, velocity: 0 };
+      state.plainGliding = false;
+      return;
+    }
     const focus = focusElement();
     if (!focus) return;
-    sheet.scrollTop = clamp(focus.offsetTop - state.pin, 0, maxScroll());
+    sheet.scrollTop = clamp(focus.offsetTop - state.pin, 0, state.maxScroll);
     state.follow = { position: sheet.scrollTop, velocity: 0 };
     state.seen = sheet.scrollTop;
   };
@@ -1137,15 +1300,30 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   const repin = () => {
     clearTimeout(state.idle);
     state.pinned = true;
+    state.plainShift = 0;
+    state.plainMoved = false;
     state.follow = { position: sheet.scrollTop, velocity: 0 };
     state.seen = sheet.scrollTop;
+    if (!song.timed) state.plainGliding = !reducedMotion.matches;
     follow.classList.remove('np-shown');
   };
 
-  /* Scrolling the sheet by hand lets it go; the song is followed again after a
-     while without a touch, or at once from the follow button. */
+  /* Scrolling the sheet by hand lets it go. Synced lyrics follow again after a
+     while without a touch; plain lyrics carry on at the same pace from where
+     the reader left them until the follow button brings them back. */
   const unpin = () => {
     clearTimeout(state.idle);
+    if (!song.timed) {
+      if (!song.lines.length) return;
+      if (state.pinned) {
+        state.pinned = false;
+        follow.classList.add('np-shown');
+      }
+      state.plainGliding = false;
+      state.plainMoved = true;
+      if (plainEl) style(plainEl, 'transform', '');
+      return;
+    }
     if (state.pinned) {
       state.pinned = false;
       follow.classList.add('np-shown');
@@ -1153,21 +1331,73 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     state.idle = setTimeout(repin, SETTLE * 1000);
   };
 
-  const followStep = (dt) => {
-    const focus = song.timed ? focusElement() : null;
+  /* Scrolls a plain sheet along with the song so its end comes into view PLAIN_TAIL
+     before the song ends. Manual scrolling shifts the track offset and keeps moving
+     at the same pace until repin() resets the shift. */
+  const scrollPlain = (dt, player) => {
+    const reach = state.maxScroll;
+    const total = player?.duration || song.end;
+    if (reach <= 0 || !total) {
+      state.seen = sheet.scrollTop;
+      return;
+    }
+    const due = plainDue(player);
+    const at = sheet.scrollTop;
+    const userMoved = state.plainMoved || Math.abs(at - state.seen) > 1;
+    state.plainMoved = false;
+    if (userMoved) {
+      if (state.pinned) {
+        state.pinned = false;
+        follow.classList.add('np-shown');
+      }
+      state.plainShift = at - due;
+      state.plainGliding = false;
+      state.follow = { position: at, velocity: 0 };
+      state.seen = at;
+      if (plainEl) style(plainEl, 'transform', '');
+      return;
+    }
+    const goal = clamp(due + state.plainShift, 0, reach);
+    const gap = Math.abs(goal - state.follow.position);
+    if (state.pinned && gap > PLAIN_STEP && gap < state.viewHeight && !reducedMotion.matches) {
+      state.plainGliding = true;
+    }
+    if (state.plainGliding) {
+      state.follow = LYRICS_SCROLL.step(state.follow, goal, dt);
+      setPlainScroll(state.follow.position);
+      if (LYRICS_SCROLL.settled(state.follow, goal, 0.25)) {
+        setPlainScroll(goal);
+        state.follow = { position: goal, velocity: 0 };
+        state.plainGliding = false;
+      }
+      return;
+    }
+    setPlainScroll(goal);
+    state.follow = { position: goal, velocity: 0 };
+  };
+
+  const followStep = (dt, player) => {
+    if (!song.timed) {
+      if (song.lines.length) scrollPlain(dt, player);
+      return;
+    }
+    const focus = focusElement();
     let step = 0;
     if (!focus || !state.pinned) {
       state.seen = sheet.scrollTop;
       state.flying = false;
       state.follow = { position: sheet.scrollTop, velocity: 0 };
     } else {
-      const target = clamp(focus.offsetTop - state.pin, 0, maxScroll());
-      const before = sheet.scrollTop;
+      const focusTop = state.breaking ? state.breaking.top : song.lines[state.active]?.top;
+      const target = clamp((focusTop ?? focus.offsetTop) - state.pin, 0, maxScroll());
+      const before = state.seen;
       state.follow = LYRICS_SCROLL.step(state.follow, target, dt);
-      sheet.scrollTop = state.follow.position;
-      const after = sheet.scrollTop;
-      step = after - state.seen;
-      state.seen = after;
+      const next = Math.round(state.follow.position);
+      if (next !== state.seen) {
+        sheet.scrollTop = state.follow.position;
+        state.seen = sheet.scrollTop;
+      }
+      step = state.seen - before;
       state.flying = !LYRICS_SCROLL.settled(state.follow, target, 0.001);
       state.flew = target >= before;
     }
@@ -1178,11 +1408,22 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
      staggered down the viewport, which is the settle the app draws. A row out
      of sight drops its lag at once: it cannot be seen. */
   const lagRows = (step, dt) => {
-    const view = sheet.clientHeight;
+    if (!state.flying && !state.drifting) return;
+    const view = state.viewHeight || sheet.clientHeight;
     const beat = Math.min(dt, LAG_STALL);
     const moving = state.flying ? step : 0;
-    song.lines.forEach((line) => place(lagging(line, moving, beat, view)));
-    song.breaks.forEach((brk) => place(lagging(brk, moving, beat, view)));
+    let any = false;
+    song.lines.forEach((line) => {
+      lagging(line, moving, beat, view);
+      if (line.drift) any = true;
+      place(line);
+    });
+    song.breaks.forEach((brk) => {
+      lagging(brk, moving, beat, view);
+      if (brk.drift) any = true;
+      place(brk);
+    });
+    state.drifting = any;
   };
 
   const lagging = (row, step, beat, view) => {
@@ -1191,7 +1432,8 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       return row;
     }
     if (step === 0 && !row.drift) return row;
-    const lean = state.flew ? clamp(row.row.offsetTop / view, 0, 1) : 1 - clamp(row.row.offsetTop / view, 0, 1);
+    const top = row.top ?? row.row.offsetTop;
+    const lean = state.flew ? clamp(top / view, 0, 1) : 1 - clamp(top / view, 0, 1);
     const most = Math.min(state.verse * LAG, view * LAG_SHARE);
     const held = row.drift || { position: 0, velocity: 0 };
     const spring = lagSpring(lean);
@@ -1270,7 +1512,8 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     const at = Math.min(state.position, duration || state.position);
     setText(elapsed, clock(at));
     setText(total, clock(duration));
-    style(fill, 'width', duration ? `${(clamp(at / duration, 0, 1) * 100).toFixed(2)}%` : '');
+    const ratio = duration ? clamp(at / duration, 0, 1) : 0;
+    style(fill, 'transform', `scaleX(${ratio.toFixed(4)})`);
   };
 
   const update = () => {
@@ -1314,7 +1557,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       }
     }
     update();
-    followStep(Math.min(dt, 0.064));
+    followStep(Math.min(dt, 0.064), player);
     raf = requestAnimationFrame(frame);
   };
 
@@ -1374,7 +1617,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   follow.addEventListener('click', repin);
   sheet.addEventListener('wheel', unpin, { passive: true });
   sheet.addEventListener('touchmove', unpin, { passive: true });
-  sheet.addEventListener('scroll', () => updateHaze(false));
+  sheet.addEventListener('scroll', () => updateHaze(false), { passive: true });
 
   return { setPlayer, setActive };
 }

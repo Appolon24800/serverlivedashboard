@@ -165,6 +165,7 @@ test('navidrome loads lyrics apart from the poll and attaches them when they arr
         ],
         'song-4': [{ lang: 'en', synced: true, line: [{ value: 'Never timed' }] }],
         'song-5': [{ lang: 'en', synced: true, line: [{ start: 1000, part: [{ start: 1000, value: 'Word ' }, { start: 1500, value: 'up' }] }] }],
+        'song-6': [{ lang: 'en', synced: false, line: [{ value: 'Verse one' }, { value: '' }, { value: 'Verse two' }] }],
       }[id];
       return { 'subsonic-response': { status: 'ok', lyricsList: groups ? { structuredLyrics: groups } : undefined } };
     },
@@ -214,6 +215,13 @@ test('navidrome loads lyrics apart from the poll and attaches them when they arr
     synced: true,
     lang: 'en',
     lines: [{ start: 1000, value: 'Word up', part: [{ start: 1000, value: 'Word ' }, { start: 1500, value: 'up' }] }],
+  });
+  await pick('song-6');
+  assert.ok(await waitFor(() => ctx.playerCalls.some((c) => c && c.id === 'song-6' && c.lyrics)));
+  assert.deepEqual(ctx.playerCalls.find((c) => c && c.id === 'song-6' && c.lyrics).lyrics, {
+    synced: false,
+    lang: 'en',
+    lines: [{ value: 'Verse one' }, { value: '' }, { value: 'Verse two' }],
   });
   adapter.stop();
   await new Promise((r) => server.close(r));
