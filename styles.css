@@ -105,13 +105,15 @@ canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%
 body[data-usage="off"] .home-side { grid-template-rows: minmax(0, 1fr); }
 body[data-usage="off"] .usage { display: none; }
 body[data-player="off"] .home-side .player { display: none; }
-/* Without a player, AI usage has the side column to itself, and without either the CPU takes the page. */
-body[data-player="off"] .home-side { grid-template-rows: minmax(0, 1fr); }
-body[data-player="off"][data-usage="off"] .page-home { grid-template-columns: minmax(0, 1fr); }
-body[data-player="off"][data-usage="off"] .home-side { display: none; }
-body[data-player="off"] .usage .slide { justify-content: center; gap: 2rem; }
-body[data-player="off"] .usage .slide-pct { font-size: 3rem; }
-body[data-player="off"] .usage .windows { gap: 1.125rem; }
+/* Without a player, the CPU spans the page above the totals and AI usage, which keeps its usual height. */
+@media (orientation: landscape) and (min-width: 36.01rem) {
+  body[data-player="off"] .page-home { grid-template-rows: minmax(0, 1fr) 12.5rem; grid-template-areas: "cpu cpu" "glance usage"; }
+  body[data-player="off"][data-usage="off"] .page-home { grid-template-rows: minmax(0, 1fr) 7.25rem; grid-template-areas: "cpu cpu" "glance glance"; }
+  body[data-player="off"] .home-main, body[data-player="off"] .home-side { display: contents; }
+  body[data-player="off"] .page-home .cpu { grid-area: cpu; }
+  body[data-player="off"] .page-home .glance { grid-area: glance; }
+  body[data-player="off"] .page-home .usage { grid-area: usage; }
+}
 
 /* Keep the live canvas and playback layers outside rounded overflow clips. */
 .cpu, .metric, .player { overflow: visible; }
@@ -696,13 +698,12 @@ body[data-player="off"] .usage .windows { gap: 1.125rem; }
   .hub-chart { min-height: 12rem; }
   .hub-bars { gap: 2px; }
   .stack, .home-main, .home-side, .page-storage .stack,
-  body[data-usage="off"] .home-side, body[data-player="off"] .home-side { grid-template-rows: none; grid-auto-rows: max-content; }
+  body[data-usage="off"] .home-side { grid-template-rows: none; grid-auto-rows: max-content; }
   .metric-chart, .chart { flex: none; height: 12rem; }
   .cpu, .metric, .memory, .weather, .printer, .player, .storage, .apps, .t3, .list-card, .streams { min-height: 18rem; }
   .cpu .chart { height: 11rem; }
   .home-side .player { min-height: 15.5rem; }
   .usage { min-height: 10rem; }
-  body[data-player="off"] .usage { min-height: 17rem; }
   .stream-tile { min-height: 12rem; }
   .streams, .streams[data-count="4"], .page-media[data-layout="video"] .streams { grid-template-columns: minmax(0, 1fr); }
   .page-media[data-layout="music"] .player { display: flex; padding: 0; }
