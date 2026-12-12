@@ -239,6 +239,7 @@ body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax
 .t3-state { display: flex; align-items: center; gap: .875rem; font-size: 2.75rem; font-weight: 400; line-height: 1.1; letter-spacing: 0; }
 .t3-dot { flex: none; width: 1rem; height: 1rem; border-radius: 50%; background: var(--t3); transition: background-color .3s; }
 .t3-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.home-t3 .t3-facts { grid-template-columns: minmax(0, 1fr); }
 .t3-facts > div { padding: .75rem; border-radius: var(--shape-md); background: var(--md-surface-container-high); }
 .t3-facts dt { color: var(--md-on-surface-variant); font-size: .875rem; }
 .t3-facts dd { font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; }

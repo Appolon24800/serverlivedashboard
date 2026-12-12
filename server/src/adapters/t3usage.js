@@ -3,7 +3,9 @@
 import { sanitizeError } from '../sanitize.js';
 
 /* Reads AI usage from T3 Code over its read-only RPC: each provider's usage windows, and the tokens its
-   sessions used. The token needs orchestration:read for the windows and diagnostics:read for the history. */
+   sessions used. The token needs orchestration:read for the windows and diagnostics:read for the history.
+   T3USAGE_URL and T3USAGE_TOKEN can list several servers, comma-separated and paired by position. Each
+   server only counts the sessions that ran on its own machine, so the history adds them up. */
 
 const ORCHESTRATION_PROTOCOL = 2;
 const TIMEOUT_MS = 10000;
@@ -117,20 +119,42 @@ function limitProviders(config) {
   }));
 }
 
+/* Several servers usually read the same accounts. The first config that has a provider supplies it,
+   so callers pass the servers that answered last time first. */
+function mergeLimits(config) {
+  const configs = Array.isArray(config) ? config : [config];
+  const keys = new Set();
+  const ids = new Set();
+  const merged = [];
+  configs.forEach((item, index) => {
+    for (const provider of limitProviders(item)) {
+      const quota = provider.driver.startsWith('http-quota-');
+      const key = quota ? `quota\0${provider.name}` : provider.driver;
+      if (keys.has(key)) continue;
+      keys.add(key);
+      /* Unlinked quotas are numbered per server, so another server can use the same id for another product. */
+      const id = quota && ids.has(provider.id) ? `${provider.id}-${index}` : provider.id;
+      ids.add(id);
+      merged.push(id === provider.id ? provider : { ...provider, id, driver: id });
+    }
+  });
+  return merged;
+}
+
 /* Home and AI Hub share each provider's account-pooled windows. */
 function toUsage(config) {
-  return limitProviders(config).map(({ id, name, windows }) => ({ id, name, windows }));
+  return mergeLimits(config).map(({ id, name, windows }) => ({ id, name, windows }));
 }
 
 /* One card per linked provider: those that report windows, and those used often enough to matter.
    The plan is whatever T3 Code could learn about the account. Account details stay behind. */
 function toHub(config, activeDays, history) {
-  const providers = Array.isArray(config?.providers) ? config.providers : [];
+  const providers = (Array.isArray(config) ? config : [config]).flatMap((item) => (Array.isArray(item?.providers) ? item.providers : []));
   /* A provider is named after its tool, not after one of its configured instances. An instance can be
      called anything, and T3 Code files the tokens by tool whatever instance was used. */
   const knownAs = (id, fallback = id) => PROVIDERS[id]?.name ?? providers.find((p) => driverOf(p) === id && p.displayName)?.displayName ?? fallback;
   const subscriptions = new Map();
-  for (const provider of limitProviders(config)) {
+  for (const provider of mergeLimits(config)) {
     const id = provider.driver;
     subscriptions.set(id, { id, provider: provider.source ?? PROVIDERS[id]?.vendor ?? null, name: knownAs(id, provider.name), plan: provider.plan, windows: provider.windows });
   }
@@ -187,6 +211,44 @@ function toHistory(summary) {
   };
 }
 
+const TOKEN_FIELDS = ['uncachedInputTokens', 'cachedInputTokens', 'cacheCreationTokens', 'outputTokens'];
+
+/* Sums a summary's buckets per day, provider and model, so a server's last reading is small to keep
+   and holds no local file paths. The result is still a summary that toHistory reads. */
+function compactSummary(summary) {
+  const merged = new Map();
+  for (const bucket of Array.isArray(summary?.buckets) ? summary.buckets : []) {
+    const provider = String(bucket.provider ?? 'other');
+    const model = String(bucket.model);
+    const key = `${bucket.day}\0${provider}\0${model}`;
+    const row = merged.get(key) ?? { day: bucket.day, provider, model, totals: Object.fromEntries(TOKEN_FIELDS.map((field) => [field, 0])), costUsd: 0, unpricedRecords: 0 };
+    for (const field of TOKEN_FIELDS) row.totals[field] += Number(bucket.totals?.[field]) || 0;
+    row.costUsd += Number(bucket.costUsd) || 0;
+    row.unpricedRecords += Number(bucket.unpricedRecords) || 0;
+    merged.set(key, row);
+  }
+  return { sinceDay: summary?.sinceDay, untilDay: summary?.untilDay, buckets: [...merged.values()] };
+}
+
+/* One summary over the most recent window. A server that has been off for a day still adds the days
+   it read, and toHistory drops the ones that fell out of the window. */
+function mergeSummaries(summaries) {
+  const latest = summaries.reduce((best, summary) => (String(summary.untilDay ?? '') > String(best.untilDay ?? '') ? summary : best));
+  return { sinceDay: latest.sinceDay, untilDay: latest.untilDay, buckets: summaries.flatMap((summary) => summary.buckets) };
+}
+
+/* Each URL pairs with the token at the same position. */
+function endpoints(env) {
+  const tokens = String(env.T3USAGE_TOKEN ?? '').split(',').map((token) => token.trim());
+  return String(env.T3USAGE_URL ?? '').split(',')
+    .map((url, index) => ({ base: url.trim().replace(/\/+$/, ''), token: tokens[index] }))
+    .filter(({ base, token }) => base && token);
+}
+
+function hostOf(base) {
+  try { return new URL(base).hostname; } catch { return base; }
+}
+
 function statsWindow(now, timeZone) {
   const untilDay = new Intl.DateTimeFormat('en-CA', { timeZone }).format(now);
   const since = Date.parse(`${untilDay}T00:00:00Z`) - (STATS_DAYS - 1) * DAY_MS;
@@ -195,28 +257,32 @@ function statsWindow(now, timeZone) {
 
 function create(ctx) {
   const env = ctx.env || {};
-  const url = env.T3USAGE_URL;
-  const token = env.T3USAGE_TOKEN;
-  const configured = Boolean(url && token);
+  const servers = endpoints(env).map((endpoint) => ({
+    ...endpoint,
+    host: hostOf(endpoint.base),
+    timer: null,
+    statsTimer: null,
+    failures: 0,
+    error: null,
+    /* Whether the last config read succeeded. Those servers' readings come first. */
+    live: false,
+    config: null,
+    summary: null,
+    statsState: 'pending',
+    lastStatsError: null,
+  }));
+  const configured = servers.length > 0;
   const timeZone = env.T3USAGE_TIMEZONE || 'Europe/Paris';
   const iv = Object.assign({ usage: 60000, tokenStats: 600000 }, ctx.intervals);
   const WS = ctx.WebSocket || globalThis.WebSocket;
   const httpFetch = ctx.fetch || globalThis.fetch;
-  const base = configured ? String(url).replace(/\/+$/, '') : '';
+  const named = (server) => (servers.length > 1 ? ` (${server.host})` : '');
 
-  let timer = null;
-  let statsTimer = null;
   let stopped = false;
-  let failures = 0;
-  let lastSig = null;
-  let lastConfig = null;
-  let lastStats = null;
-  let statsState = 'pending';
-  let lastHub = null;
-  let lastHistorySig = null;
-  let lastStatsError = null;
+  const sent = {};
 
-  async function rpc(tag, payload, timeoutMs) {
+  async function rpc(server, tag, payload, timeoutMs) {
+    const { base, token } = server;
     const response = await httpFetch(`${base}/api/auth/websocket-ticket/rpc`, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}` },
@@ -277,84 +343,96 @@ function create(ctx) {
     });
   }
 
-  /* Cards and history are published from the same provider list, so they always agree on names. */
-  function publishHub() {
-    if (!lastConfig && !lastStats) return;
-    const hub = toHub(lastConfig, lastStats?.activeDays ?? new Map(), statsState);
-    const sig = JSON.stringify(hub);
-    if (sig === lastHub) return;
-    lastHub = sig;
-    ctx.publish('hub', hub);
+  function publishIfChanged(topic, value) {
+    const sig = JSON.stringify(value);
+    if (sig === sent[topic]) return;
+    sent[topic] = sig;
+    ctx.publish(topic, value);
   }
 
-  async function poll() {
+  /* The history counts if any server could read it. */
+  function historyState() {
+    const states = servers.map((server) => server.statsState);
+    return ['ok', 'pending', 'denied'].find((state) => states.includes(state)) ?? 'failed';
+  }
+
+  /* Cards, history and Home all come from the same readings, so they always agree on names.
+     Servers keep their last reading while their machine is off. */
+  function publishAll() {
+    const ordered = [...servers].sort((a, b) => Number(b.live) - Number(a.live));
+    const configs = ordered.filter((server) => server.config).map((server) => server.config);
+    const summaries = servers.filter((server) => server.summary).map((server) => server.summary);
+    const stats = summaries.length ? toHistory(mergeSummaries(summaries)) : null;
+    if (configs.length) publishIfChanged('usage', toUsage(configs));
+    if (configs.length || stats) publishIfChanged('hub', toHub(configs, stats?.activeDays ?? new Map(), historyState()));
+    if (stats) publishIfChanged('hubHistory', stats.history);
+  }
+
+  function report() {
+    const failed = servers.filter((server) => server.error);
+    ctx.report(!failed.length, failed.length ? failed.map((server) => `t3 usage${named(server)}: ${server.error}`).join('; ') : undefined);
+  }
+
+  async function poll(server) {
     let config;
     try {
-      config = await rpc('subscribeServerConfig', { usageLimitSources: true }, TIMEOUT_MS);
+      config = await rpc(server, 'subscribeServerConfig', { usageLimitSources: true }, TIMEOUT_MS);
     } catch {
-      config = await rpc('server.getConfig', {}, TIMEOUT_MS);
+      config = await rpc(server, 'server.getConfig', {}, TIMEOUT_MS);
     }
     // The fallback lacks hub sources. Keep their last reading until the stream sends a new list.
-    lastConfig = { ...config, usageLimitSources: config.usageLimitSources ?? lastConfig?.usageLimitSources };
-    const usage = toUsage(lastConfig);
-    const sig = JSON.stringify(usage);
-    if (sig !== lastSig) {
-      lastSig = sig;
-      ctx.publish('usage', usage);
-    }
-    publishHub();
+    server.config = { ...config, usageLimitSources: config.usageLimitSources ?? server.config?.usageLimitSources };
+    server.live = true;
   }
 
-  async function pollStats() {
-    const stats = toHistory(await rpc('server.getUsageSummary', statsWindow(new Date(), timeZone), STATS_TIMEOUT_MS));
-    lastStats = stats;
-    statsState = 'ok';
-    publishHub();
-    const sig = JSON.stringify(stats.history);
-    if (sig !== lastHistorySig) {
-      lastHistorySig = sig;
-      ctx.publish('hubHistory', stats.history);
-    }
+  async function pollStats(server) {
+    server.summary = compactSummary(await rpc(server, 'server.getUsageSummary', statsWindow(new Date(), timeZone), STATS_TIMEOUT_MS));
+    server.statsState = 'ok';
   }
 
   /* History needs a wider token scope, so its failure must never affect the usage windows. */
-  function scheduleStats(delay) {
+  function scheduleStats(server, delay) {
     if (stopped) return;
-    statsTimer = setTimeout(async () => {
+    server.statsTimer = setTimeout(async () => {
       let failed = false;
       try {
-        await pollStats();
-        lastStatsError = null;
+        await pollStats(server);
+        server.lastStatsError = null;
       } catch (error) {
         failed = true;
         const reason = error.name === 'TimeoutError' ? 'timeout' : error.message;
         /* A refused read means the token lacks diagnostics:read, which only a new token fixes. */
-        statsState = reason === 'rpc rejected' ? 'denied' : 'failed';
-        publishHub();
-        if (reason !== lastStatsError) {
-          lastStatsError = reason;
+        server.statsState = reason === 'rpc rejected' ? 'denied' : 'failed';
+        if (reason !== server.lastStatsError) {
+          server.lastStatsError = reason;
           const hint = reason === 'rpc rejected' ? ' (does the token have diagnostics:read?)' : '';
-          console.warn(`[t3usage] token history unavailable: ${sanitizeError(reason)}${hint}`);
+          console.warn(`[t3usage] token history unavailable${named(server)}: ${sanitizeError(reason)}${hint}`);
         }
       }
+      if (stopped) return;
+      publishAll();
       /* T3 Code answers 503 while it starts, so a failed read comes back soon. */
-      scheduleStats(failed ? (statsState === 'denied' ? iv.tokenStats : Math.min(iv.tokenStats, STATS_RETRY_MS)) : iv.tokenStats);
+      scheduleStats(server, failed ? (server.statsState === 'denied' ? iv.tokenStats : Math.min(iv.tokenStats, STATS_RETRY_MS)) : iv.tokenStats);
     }, delay);
   }
 
-  function schedule(delay) {
+  function schedule(server, delay) {
     if (stopped) return;
-    timer = setTimeout(async () => {
+    server.timer = setTimeout(async () => {
       try {
-        await poll();
-        failures = 0;
-        ctx.report(true);
+        await poll(server);
+        server.failures = 0;
+        server.error = null;
       } catch (error) {
         /* The computer being off is normal, so the last reading simply stays on screen. */
-        failures = Math.min(failures + 1, 4);
-        ctx.report(false, `t3 usage: ${error.name === 'TimeoutError' ? 'timeout' : error.message}`);
+        server.failures = Math.min(server.failures + 1, 4);
+        server.error = error.name === 'TimeoutError' ? 'timeout' : error.message;
+        server.live = false;
       }
-      schedule(failures ? Math.min(iv.usage * 2 ** failures, 300000) : iv.usage);
+      if (stopped) return;
+      publishAll();
+      report();
+      schedule(server, server.failures ? Math.min(iv.usage * 2 ** server.failures, 300000) : iv.usage);
     }, delay);
   }
 
@@ -362,17 +440,20 @@ function create(ctx) {
     name: 't3usage',
     configured,
     start() {
-      if (configured && !stopped) {
-        schedule(0);
-        scheduleStats(0);
+      if (!configured || stopped) return;
+      for (const server of servers) {
+        schedule(server, 0);
+        scheduleStats(server, 0);
       }
     },
     stop() {
       stopped = true;
-      if (timer) clearTimeout(timer);
-      if (statsTimer) clearTimeout(statsTimer);
-      timer = null;
-      statsTimer = null;
+      for (const server of servers) {
+        clearTimeout(server.timer);
+        clearTimeout(server.statsTimer);
+        server.timer = null;
+        server.statsTimer = null;
+      }
     },
   };
 }

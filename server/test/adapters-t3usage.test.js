@@ -248,3 +248,90 @@ test('older servers that reject the source subscription keep the config fallback
   assert.equal(last(h.published, 'usage')[0].name, 'Claude');
   assert.equal(h.reports.at(-1).ok, true);
 });
+
+test('several servers share the accounts of the first and add the providers only others report', () => {
+  const quota = (label, used) => ({ kind: 'http', quotaAccounts: [{ id: 'private-quota', label, windows: [{ id: 'q', label: 'Quota', usedPercent: used }] }] });
+  const desktop = { ...CONFIG, usageLimitSources: [quota('Z.ai GLM Coding Max', 10)] };
+  const vm = {
+    providers: [
+      { ...CONFIG.providers[0], usageLimits: { windows: [{ ...CONFIG.providers[0].usageLimits.windows[0], usedPercent: 50 }] } },
+      { instanceId: 'grok', driver: 'grok', displayName: 'Grok', enabled: true, auth: { status: 'authenticated' }, usageLimits: { windows: [{ id: 'w', label: 'Weekly', usedPercent: 7 }] } },
+    ],
+    usageLimitSources: [quota('Other quota', 40), quota('Z.ai GLM Coding Max', 90)],
+  };
+  const usage = toUsage([desktop, vm]);
+  assert.deepEqual(usage.map(({ id, name, windows }) => [id, name, windows[0].used]), [
+    ['claudeAgent', 'Claude', 91],
+    ['http-quota-0-0', 'Z.ai GLM Coding Max', 10],
+    ['grok', 'Grok', 7],
+    /* The VM numbers its first quota like the desktop's, so it gets its own id. */
+    ['http-quota-0-0-1', 'Other quota', 40],
+  ]);
+  const hub = toHub([desktop, vm], new Map(), 'ok');
+  assert.deepEqual(hub.subscriptions.map(({ id }) => id), ['claude', 'grok', 'http-quota-0-0', 'http-quota-0-0-1']);
+  assert.equal(new Set(usage.map(({ id }) => id)).size, usage.length, 'Home keys its slides by id');
+});
+
+class HostSocket {
+  static down = new Set();
+  static summaries = {};
+  static configs = {};
+  constructor(url) {
+    this.host = new URL(url).hostname;
+    this.listeners = {};
+    queueMicrotask(() => (HostSocket.down.has(this.host) ? this.emit('error', {}) : this.emit('open', {})));
+  }
+  addEventListener(name, fn) { this.listeners[name] = fn; }
+  emit(name, event) { this.listeners[name]?.(event); }
+  send(raw) {
+    const request = JSON.parse(raw);
+    if (request._tag !== 'Request') return;
+    const value = request.tag === 'server.getUsageSummary' ? HostSocket.summaries[this.host] : HostSocket.configs[this.host];
+    queueMicrotask(() => this.emit('message', {
+      data: JSON.stringify([{ _tag: 'Exit', requestId: request.id, exit: { _tag: 'Success', value } }]),
+    }));
+  }
+  close() {}
+}
+
+test('the history adds up every server and keeps a server that went off', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const day = (untilDay, buckets) => ({ sinceDay: '2026-11-20', untilDay, buckets });
+  const bucket = (dayName, provider, input) => ({ day: dayName, provider, model: 'm', sourcePath: '/home/private/x.jsonl', costUsd: 1, unpricedRecords: 0, totals: { uncachedInputTokens: input, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 1 } });
+  HostSocket.summaries = {
+    'pc.test': day('2026-11-21', [bucket('2026-11-21', 'claude', 10), bucket('2026-11-21', 'claude', 5)]),
+    'vm.test': day('2026-11-22', [bucket('2026-11-21', 'claude', 100), bucket('2026-11-22', 'codex', 7)]),
+  };
+  HostSocket.configs = { 'pc.test': CONFIG, 'vm.test': { providers: [] } };
+  t.after(() => { HostSocket.down.clear(); });
+  const published = [];
+  const reports = [];
+  const adapter = create({
+    env: { T3USAGE_URL: 'https://pc.test:10443, http://vm.test:3773/', T3USAGE_TOKEN: 'pc-secret,vm-secret' },
+    publish: (topic, value) => published.push({ topic, value }),
+    report: (ok, message) => reports.push({ ok, message }),
+    WebSocket: HostSocket,
+    fetch: async (url, options) => {
+      assert.equal(options.headers.authorization, url.startsWith('https://pc.test') ? 'Bearer pc-secret' : 'Bearer vm-secret');
+      return { ok: true, json: async () => ({ ticket: 'one-time' }) };
+    },
+    intervals: { usage: 30, tokenStats: 30 },
+  });
+  t.after(() => adapter.stop());
+  adapter.start();
+  await settle();
+  const history = last(published, 'hubHistory');
+  assert.deepEqual(history.days, ['2026-11-20', '2026-11-21', '2026-11-22']);
+  assert.deepEqual(history.rows, [[1, 'claude', 'm', 115, 0, 0, 3, 3, 0], [2, 'codex', 'm', 7, 0, 0, 1, 1, 0]]);
+  assert.equal(last(published, 'usage')[0].name, 'Claude');
+  assert.equal(reports.at(-1).ok, true);
+
+  HostSocket.down.add('pc.test');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(last(published, 'hubHistory').rows, history.rows, 'the desktop keeps its last reading');
+  assert.equal(last(published, 'usage')[0].windows[0].used, 91);
+  assert.equal(reports.at(-1).ok, false);
+  assert.match(reports.at(-1).message, /\(pc\.test\): socket failed/);
+  assert.ok(!JSON.stringify({ published, reports }).includes('secret'));
+  assert.ok(!JSON.stringify(published).includes('/home/private'));
+});

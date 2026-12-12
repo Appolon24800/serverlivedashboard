@@ -32,9 +32,11 @@ The AI usage cards show how much of each window is left, not how much is used.
 
 AI Hub reads provider limits and 90 days of session usage through T3 Code's read-only connection. Configure `T3USAGE_URL` and `T3USAGE_TOKEN`. The token needs `orchestration:read` for limits and `diagnostics:read` for token history. `T3USAGE_TIMEZONE` defaults to `Europe/Paris`.
 
+Each T3 Code server counts only the sessions that ran on its own machine. To add up several machines, list their URLs in `T3USAGE_URL` and their tokens in `T3USAGE_TOKEN`, comma-separated and in the same order. The daily chart adds up every machine's tokens. Provider limits come from the first server that answered on its last poll, and a provider that only another server reports gets its own card.
+
 The dashboard subscribes to the connected environment's configured usage-limit sources, including proxy hubs and HTTP quota feeds. For a window shared by several accounts, AI Hub shows the average remaining percentage and the earliest reset.
 
-AI Hub groups a provider's limit windows on one card above the daily token chart. It shows up to four cards at a time and cycles through extras during the same visit. The usage range advances through 7, 14, 30 and 90 days on successive visits. The backend retains the last reading while the desktop is offline. History permission failures leave provider limits visible and identify the missing scope.
+AI Hub groups a provider's limit windows on one card above the daily token chart. It shows up to four cards at a time and cycles through extras during the same visit. The usage range advances through 7, 14, 30 and 90 days on successive visits. The backend retains each server's last reading while its machine is offline. History permission failures leave provider limits visible and identify the missing scope.
 
 Charts play through a small buffer behind live data at a steady speed, so uneven delivery never makes the lines stutter.
 
