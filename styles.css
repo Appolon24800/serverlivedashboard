@@ -650,6 +650,8 @@ body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax
 .grade:last-child { padding-right: 0; }
 .grade .school-subject { grid-column: 1 / -1; align-self: start; font-size: 1.0625rem; }
 .grade-score { font-size: 2rem; font-weight: 500; line-height: 1.2; white-space: nowrap; }
+.grades-panel [data-tone="above"] { color: #bce3cb; }
+.grades-panel [data-tone="below"] { color: #ffc0b8; }
 .grade-score small { margin-left: .25rem; }
 .grade-avg { justify-self: end; margin-bottom: .2rem; font-size: .9rem; }
 .school-empty { grid-column: 1 / -1; align-self: center; justify-self: center; color: var(--md-on-surface-variant); font-size: 1.25rem; }

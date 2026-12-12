@@ -1898,10 +1898,16 @@ function subjectLabel(row, subject) {
   return el('span', 'school-subject', name);
 }
 
+function gradeTone(mark, average) {
+  if (!Number.isFinite(mark) || !Number.isFinite(average) || mark === average) return '';
+  return mark > average ? 'above' : 'below';
+}
+
 function renderGrades(data) {
   const grades = (data?.grades ?? []).slice(0, GRADE_LIMIT);
   const page = pronoteSlide % Math.max(1, Math.ceil(grades.length / GRADES_PER_SLIDE));
   const start = page * GRADES_PER_SLIDE;
+  $('grade-average').dataset.tone = gradeTone(data?.overallAverage, data?.classAverage);
   setText($('grade-average'), data?.overallAverage === null || data?.overallAverage === undefined ? '–' : frNumber.format(data.overallAverage));
   setText($('grade-class'), data?.classAverage === null || data?.classAverage === undefined ? '' : `Class ${frNumber.format(data.classAverage)}`);
   $('grade-mean-row').hidden = data?.overallAverage === null || data?.overallAverage === undefined;
@@ -1909,6 +1915,7 @@ function renderGrades(data) {
   $('grades').replaceChildren(...(grades.length ? grades.slice(start, start + GRADES_PER_SLIDE).map((grade) => {
     const row = el('li', 'grade');
     const score = el('span', 'grade-score', frNumber.format(grade.value));
+    score.dataset.tone = gradeTone(grade.value, grade.average);
     score.append(el('small', '', `/ ${frNumber.format(grade.max)}`));
     const average = grade.average == null ? '' : `Class ${frNumber.format(grade.average)}`;
     row.append(subjectLabel(row, grade.subject), score, el('span', 'grade-avg', average));

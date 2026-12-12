@@ -1,4 +1,4 @@
-const CACHE_NAME = 'server-live-v32';
+const CACHE_NAME = 'server-live-v33';
 const APP_SHELL = [
   './',
   './index.html',
