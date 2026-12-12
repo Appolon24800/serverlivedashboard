@@ -105,8 +105,17 @@ canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%
 body[data-usage="off"] .home-side { grid-template-rows: minmax(0, 1fr); }
 body[data-usage="off"] .usage { display: none; }
 body[data-player="off"] .home-side .player { display: none; }
-body[data-player="on"] .home-t3 { display: none; }
-body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax(0, 1fr) minmax(12.5rem, auto); }
+/* Without a player, AI usage has the side column to itself, and without either the CPU takes the page. */
+body[data-player="off"] .home-side { grid-template-rows: minmax(0, 1fr); }
+body[data-player="off"][data-usage="off"] .page-home { grid-template-columns: minmax(0, 1fr); }
+body[data-player="off"][data-usage="off"] .home-side { display: none; }
+body[data-player="off"] .usage .slide { justify-content: center; gap: 2.75rem; }
+body[data-player="off"] .usage .slide-top { flex-direction: column; align-items: flex-start; gap: 1rem; }
+body[data-player="off"] .usage .slide-name { font-size: 2.25rem; }
+body[data-player="off"] .usage .slide-pct { font-size: 5rem; }
+body[data-player="off"] .usage .windows { gap: 1.5rem; }
+body[data-player="off"] .usage .window-row { font-size: 1rem; }
+body[data-player="off"] .usage .windows .meter { height: .5rem; margin-top: .5rem; }
 
 /* Keep the live canvas and playback layers outside rounded overflow clips. */
 .cpu, .metric, .player { overflow: visible; }
@@ -239,7 +248,6 @@ body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax
 .t3-state { display: flex; align-items: center; gap: .875rem; font-size: 2.75rem; font-weight: 400; line-height: 1.1; letter-spacing: 0; }
 .t3-dot { flex: none; width: 1rem; height: 1rem; border-radius: 50%; background: var(--t3); transition: background-color .3s; }
 .t3-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.home-t3 .t3-facts { grid-template-columns: minmax(0, 1fr); }
 .t3-facts > div { padding: .75rem; border-radius: var(--shape-md); background: var(--md-surface-container-high); }
 .t3-facts dt { color: var(--md-on-surface-variant); font-size: .875rem; }
 .t3-facts dd { font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -574,7 +582,7 @@ body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax
 .hub-plot { position: relative; min-width: 0; min-height: 0; border-bottom: 1px solid var(--md-outline-variant); }
 .hub-grid { position: absolute; inset-inline: 0; height: 1px; background: var(--md-outline-variant); }
 .hub-bars { position: absolute; inset: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: end; gap: 3px; }
-.hub-bar { display: flex; flex-direction: column-reverse; gap: 1px; justify-self: center; width: min(100%, 2.25rem); overflow: hidden; border-radius: var(--shape-xs) var(--shape-xs) 0 0; }
+.hub-bar { display: flex; flex-direction: column-reverse; gap: 1px; justify-self: center; width: max(70%, min(100%, 1rem)); overflow: hidden; border-radius: var(--shape-xs) var(--shape-xs) 0 0; }
 .hub-bar i { display: block; min-height: 0; }
 .hub-x { grid-column: 2; display: flex; justify-content: space-between; color: var(--md-on-surface-variant); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .hub-legend { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.25rem; color: var(--md-on-surface-variant); font-size: .875rem; }
@@ -692,12 +700,13 @@ body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: minmax
   .hub-chart { min-height: 12rem; }
   .hub-bars { gap: 2px; }
   .stack, .home-main, .home-side, .page-storage .stack,
-  body[data-usage="off"] .home-side, body[data-player="off"][data-usage="on"] .home-side { grid-template-rows: none; grid-auto-rows: max-content; }
+  body[data-usage="off"] .home-side, body[data-player="off"] .home-side { grid-template-rows: none; grid-auto-rows: max-content; }
   .metric-chart, .chart { flex: none; height: 12rem; }
   .cpu, .metric, .memory, .weather, .printer, .player, .storage, .apps, .t3, .list-card, .streams { min-height: 18rem; }
   .cpu .chart { height: 11rem; }
   .home-side .player { min-height: 15.5rem; }
   .usage { min-height: 10rem; }
+  body[data-player="off"] .usage { min-height: 22rem; }
   .stream-tile { min-height: 12rem; }
   .streams, .streams[data-count="4"], .page-media[data-layout="video"] .streams { grid-template-columns: minmax(0, 1fr); }
   .page-media[data-layout="music"] .player { display: flex; padding: 0; }
