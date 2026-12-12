@@ -76,20 +76,28 @@ function create(ctx) {
     let groups = sub && sub.lyricsList && sub.lyricsList.structuredLyrics;
     if (!groups) return null;
     if (!Array.isArray(groups)) groups = [groups];
-    const hasLines = (group) => Boolean(group && group.line && (Array.isArray(group.line) ? group.line.length : true));
-    const group = groups.find((item) => hasLines(item) && item.synced === true) || groups.find(hasLines);
-    if (!group) return null;
+    let plain = null;
+    for (const group of groups) {
+      if (!group?.line) continue;
+      const parsed = parseGroup(group);
+      if (parsed?.synced) return parsed;
+      plain ??= parsed;
+    }
+    return plain;
+  }
+
+  function parseGroup(group) {
     const raw = Array.isArray(group.line) ? group.line : [group.line];
     const timed = group.synced === true;
-    const lines = raw.slice(0, LYRICS_MAX_LINES).map((item) => {
+    const lines = raw.slice(0, LYRICS_MAX_LINES).filter(Boolean).map((item) => {
       const line = {};
       if (typeof item.start === 'number' && Number.isFinite(item.start)) line.start = Math.max(0, Math.round(item.start));
       if (Array.isArray(item.part) && item.part.length) {
         line.part = item.part
-          .filter((part) => part && typeof part.start === 'number')
+          .filter((part) => part && Number.isFinite(part.start))
           .map((part) => ({ start: Math.max(0, Math.round(part.start)), value: text(part.value) }));
       }
-      line.value = item.value != null ? text(item.value) : (line.part || []).map((part) => part.value).join('');
+      line.value = text(item.value).trim() ? text(item.value) : (line.part || []).map((part) => part.value).join('');
       return line;
     });
     const nonEmpty = lines.filter((line) => line.value.trim() !== '');

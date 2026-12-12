@@ -27,9 +27,12 @@ export function parseNumber(value) {
 /* PRONOTE gives school wall-clock times without a zone. The server may run in UTC,
    so the text is read as the school zone's local time instead of the machine's. */
 export function wallTime(value, timeZone) {
-  const match = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::\d{2}))?/.exec(value);
+  if (typeof value !== 'string') return NaN;
+  if (/T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) return Date.parse(value);
+  const match = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::(\d{2}))?)?(?:\.\d+)?$/.exec(value);
   if (!match) return NaN;
   const asUtc = Date.parse(`${match[1]}T${match[2] ?? '00:00'}:${match[3] ?? '00'}Z`);
+  if (!Number.isFinite(asUtc)) return NaN;
   const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(asUtc)
     .find((part) => part.type === 'timeZoneName')?.value ?? 'GMT';
   const offset = /^(?:GMT|UTC)([+-])(\d{2})(?::?(\d{2}))?$/.exec(name);
@@ -50,7 +53,7 @@ export function parseGrades(body, timeZone = 'Europe/Paris') {
     comment: text(grade.comment),
     date: /^\d{4}-\d{2}-\d{2}$/.test(grade.date) ? grade.date : null,
     at: Number.isNaN(Date.parse(grade.date)) ? null : wallTime(grade.date, timeZone),
-  })).filter((grade) => grade.value !== null && grade.max > 0);
+  })).filter((grade) => grade.value !== null && grade.max > 0 && grade.coefficient !== 0);
   grades.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   return {
     period: text(body.period),
@@ -72,18 +75,23 @@ export function parseHomework(body, today) {
     }));
   /* A stable sort keeps the school's order inside one due date. */
   open.sort((a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0));
-  return { homework: open.slice(0, HOMEWORK_COUNT) };
+  // Overdue work should not push the next due assignments off the dashboard.
+  const upcoming = open.filter(item => item.dueDate >= today);
+  const overdue = open.filter(item => item.dueDate < today);
+  const remaining = Math.max(0, HOMEWORK_COUNT - upcoming.length);
+  return { homework: [...overdue.slice(Math.max(0, overdue.length - remaining)), ...upcoming.slice(0, HOMEWORK_COUNT)] };
 }
 
 export function parseTimetable(body, now, timeZone = 'Europe/Paris') {
   if (!body || !Array.isArray(body.lessons)) throw new Error('unexpected timetable response');
   const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const calendar = new Intl.DateTimeFormat('en-CA', { timeZone });
   const days = new Map();
   for (const lesson of body.lessons) {
     const start = wallTime(lesson.start, timeZone);
     const end = wallTime(lesson.end, timeZone);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const date = /^\d{4}-\d{2}-\d{2}/.exec(lesson.start)?.[0];
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+    const date = calendar.format(start);
     if (!date) continue;
     if (!days.has(date)) days.set(date, []);
     days.get(date).push({
@@ -104,7 +112,7 @@ export function parseTimetable(body, now, timeZone = 'Europe/Paris') {
   let day = null;
   for (const [date, lessons] of [...days].sort()) {
     lessons.sort((a, b) => a.startMs - b.startMs);
-    if (lessons.at(-1).endMs <= now) continue;
+    if (!lessons.some(lesson => lesson.endMs > now)) continue;
     day = { date, lessons };
     break;
   }
@@ -123,7 +131,6 @@ export function create(ctx) {
   const ages = { grades: null, homework: null, day: null };
   let timer = null;
   let stopped = false;
-  let lastSignature = null;
 
   async function call(tool, body) {
     const headers = { accept: 'application/json', 'content-type': 'application/json' };
@@ -141,35 +148,33 @@ export function create(ctx) {
   }
 
   async function refresh() {
-    let failure = null;
+    const failures = {};
     const now = Date.now();
     const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const dateIn = (ms) => isoDay.format(ms);
-    const today = dateIn(now);
-    const until = dateIn(now + LOOKAHEAD_DAYS * DAY_MS);
+    const today = isoDay.format(now);
+    const shift = days => new Date(Date.parse(today) + days * DAY_MS).toISOString().slice(0, 10);
+    const until = shift(LOOKAHEAD_DAYS);
 
     for (const [name, tool, body, parse] of [
       ['grades', 'get_grades', {}, (data) => parseGrades(data, timeZone)],
-      ['homework', 'get_homework', { date_from: today, date_to: until }, (data) => parseHomework(data, today)],
+      ['homework', 'get_homework', { date_from: shift(-7), date_to: until }, (data) => parseHomework(data, today)],
       ['day', 'get_timetable', { date: today, date_to: until }, (data) => parseTimetable(data, now, timeZone)],
     ]) {
       if (stopped) return;
       try {
         parts[name] = parse(await call(tool, body));
-        ages[name] = Date.now();
+        ages[name] = now;
       } catch (error) {
-        failure = `${name}: ${error.message}`;
-        break;
+        failures[name] = error.message;
       }
     }
     if (stopped) return;
 
-    const data = { ...parts.grades, ...parts.homework, ...parts.day };
-    const signature = JSON.stringify(data);
-    if (signature !== lastSignature) {
-      lastSignature = signature;
-      ctx.publish('pronote', { ...data, ages: { ...ages } });
-    }
+    const failure = Object.entries(failures).map(([name, message]) => `${name}: ${message}`).join(', ');
+    ctx.publish('pronote', {
+      ...parts.grades, ...parts.homework, ...parts.day,
+      timeZone, ages: { ...ages }, stale: Object.keys(failures),
+    });
     ctx.report(!failure, failure ? `pronote ${failure}` : undefined);
 
     if (!stopped) timer = setTimeout(refresh, failure ? Math.min(RETRY_MS, pollMs) : pollMs);

@@ -3,6 +3,14 @@
    Media player panels use as well: their rules are scoped to the page.
    nowplaying.js sets --cover, --unit and the lyrics sizes from the page's size. */
 
+@font-face {
+  font-family: "Noto Sans KR";
+  src: url("assets/fonts/noto-sans-kr-korean-600-normal.woff2") format("woff2");
+  unicode-range: U+3131-318E, U+3200-321C, U+3260-327B, U+AC00-D7A3;
+  font-weight: 600;
+  font-display: swap;
+}
+
 .page-now {
   --verse: 27px;
   --lane: 14px;
@@ -20,17 +28,16 @@
   /* The cover's own scale: 1rem when the cover has its design size. */
   --unit: 1rem;
   /* The lyric shades. */
-  --quiet: rgb(250 250 250 / 56%);
-  --ahead: rgb(250 250 250 / 33.6%);
-  --past: rgb(250 250 250 / 22.4%);
+  --quiet: rgb(250 250 250 / 74%);
+  --ahead: rgb(250 250 250 / 50%);
   --foreground: #fafafa;
 
   display: block;
   overflow: hidden;
   border-radius: var(--shape-xl);
-  background: #0b0b0b;
+  background: #12131a;
   color: var(--foreground);
-  font-family: "Roboto", "Noto Sans CJK JP", "Noto Sans CJK SC", "Noto Sans CJK KR", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+  font-family: "Roboto", "Noto Sans KR", "Noto Sans CJK JP", "Noto Sans CJK SC", "Noto Sans CJK KR", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
   font-synthesis-weight: auto;
 }
 
@@ -38,7 +45,19 @@
 .page-now *::before,
 .page-now *::after { box-sizing: border-box; }
 
-.np-ambient { background: #0b0b0b; }
+.np-ambient {
+  position: absolute;
+  inset: -15%;
+  filter: blur(4rem) saturate(.72);
+  opacity: .42;
+  pointer-events: none;
+}
+
+.np-ambient > * { width: 100%; height: 100%; object-fit: cover; }
+
+.np-solo .np-stage { justify-content: center; }
+.np-solo .np-panel { display: none; }
+.np-solo .np-column { display: flex; }
 
 .np-player {
   position: absolute;
@@ -46,6 +65,7 @@
   display: flex;
   flex-direction: column;
   padding: 0 2rem 1.5rem;
+  background: linear-gradient(110deg, transparent 20%, rgb(10 9 16 / 54%) 85%);
 }
 
 .np-stage {
@@ -82,20 +102,17 @@
   overflow: hidden;
   border-radius: .75rem;
   background: rgb(250 250 250 / 6%);
+  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 28%);
 }
 
-.np-art img {
+.np-art > * {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
   object-fit: cover;
-  opacity: 0;
-  transition: opacity .6s ease;
 }
-
-.np-art img.np-on { opacity: 1; }
 
 .np-meta {
   display: flex;
@@ -173,8 +190,9 @@
   contain: layout style;
 }
 
-/* A new song's lyrics fade in over the ones before them. */
-.np-panel.np-in { animation: np-in .4s ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+  .np-panel.np-in { animation: np-in .4s ease-out; }
+}
 
 @keyframes np-in { from { opacity: 0; } }
 
@@ -265,11 +283,12 @@
 
 .np-primary { position: relative; }
 
-.np-base { display: block; }
+.np-base { display: block; overflow-wrap: anywhere; }
 
 .np-word {
   display: inline-block;
   white-space: pre-wrap;
+  vertical-align: top;
 }
 
 /* The karaoke fill: each visual line of a verse has a copy of its words in white,
@@ -311,34 +330,13 @@
 }
 
 .np-lane {
+  overflow-wrap: anywhere;
   font-size: var(--lane);
   line-height: var(--line);
   color: var(--quiet);
 }
 
-.np-lane.np-lit { color: var(--foreground); }
-
-/* ---------- a song without words ---------- */
-
-/* Centred where the lyrics would be: an icon at low opacity and a line under it. */
-.np-vacancy {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: calc(var(--verse) * .9);
-  color: var(--quiet);
-  font-size: var(--lane);
-  line-height: 1.25;
-  text-align: center;
-  pointer-events: none;
-}
-
-.np-vacancy[hidden] { display: none; }
-
-.np-vacancy .np-icon { width: calc(var(--verse) * 3); height: calc(var(--verse) * 3); opacity: .35; }
+.np-lane.np-active { color: var(--foreground); }
 
 /* A long instrumental stretch between two verses, drawn as three notes
    that fill one after another as the break is played. */

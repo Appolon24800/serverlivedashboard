@@ -26,6 +26,7 @@ test('PRONOTE grades keep the newest numeric ones', () => {
     class_overall_average: '15',
     grades: [
       grade('Allemand', '2,5', '2026-11-28'),
+      grade('Excluded', '0', '2026-11-29', { coefficient: '0,0' }),
       grade('Histoire', 'NonNote', '2026-11-26'),
       grade('NSI', '29,75', '2026-11-19', { out_of: '30', comment: 'DS' }),
       grade('Absent', 'Absent', '2026-11-19'),
@@ -80,7 +81,7 @@ test('PRONOTE adapter is off without a URL and publishes the three parts once', 
   assert.equal(create(makeCtx({})).configured, false);
 
   const calls = [];
-  const ctx = makeCtx({ PRONOTE_URL: 'http://mcpo.example/pronote/' }, { intervals: { pronote: 10 } });
+  const ctx = makeCtx({ PRONOTE_URL: 'http://mcpo.example/pronote/' });
   ctx.fetch = async (url, options) => {
     calls.push([url, JSON.parse(options.body)]);
     assert.equal(options.headers.authorization, 'Bearer k');
@@ -122,6 +123,27 @@ test('PRONOTE adapter keeps the last good data through a failed poll', async (t)
   assert.ok(await waitFor(() => ctx.reports.length >= 2));
   assert.deepEqual(ctx.reports.slice(0, 2).map(({ ok }) => ok), [true, false]);
   assert.match(ctx.reports.find(({ ok }) => !ok).msg, /^pronote homework: get_homework: HTTP 502$/);
-  assert.equal(ctx.published.length, 1);
-  assert.equal(ctx.published[0].value.homework.length, 0);
+  assert.deepEqual(ctx.published[1].value.stale, ['homework']);
+  assert.deepEqual(ctx.published[1].value.homework, []);
+  assert.equal(ctx.published[1].value.ages.homework, ctx.published[0].value.ages.homework);
+  assert.ok(requests >= 6, 'the timetable still refreshes after a homework failure');
+});
+
+test('PRONOTE keeps an overlapping class until the latest end and accepts explicit offsets', () => {
+  const lessons = [
+    { start: '2026-12-07T08:00', end: '2026-12-07T12:00' },
+    { start: '2026-12-07T09:00:00+01:00', end: '2026-12-07T10:00:00+01:00' },
+    { start: '2026-12-07T14:00', end: null },
+  ];
+  const { day } = parseTimetable({ lessons }, Date.parse('2026-12-07T10:00:00Z'));
+  assert.deepEqual(day.lessons.map(l => l.start), ['08:00', '09:00']);
+  assert.equal(wallTime('2026-12-07T08:01:30', 'Europe/Paris'), Date.parse('2026-12-07T07:01:30Z'));
+});
+
+test('PRONOTE keeps upcoming work on the slides when the overdue list is long', () => {
+  const homework = Array.from({ length: 14 }, () => ({ subject: 'History', due_date: '2026-12-01' }));
+  homework.push({ subject: 'Maths', due_date: '2026-12-05' });
+  const result = parseHomework({ homework }, '2026-12-04');
+  assert.equal(result.homework.length, 12);
+  assert.equal(result.homework.at(-1).subject, 'Maths');
 });

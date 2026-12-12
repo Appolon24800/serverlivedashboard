@@ -341,22 +341,22 @@
         <section class="page page-pronote" id="page-pronote" data-title="Pronote" data-icon="school" aria-label="Pronote">
           <article class="panel grades-panel" aria-labelledby="grades-title">
             <div class="head">
-              <h2 class="label" id="grades-title"><svg class="ic" aria-hidden="true"><use href="#i-timeline"/></svg>Grades</h2>
-              <time class="head-note" id="grades-note" data-at="0"></time>
+              <h2 class="label" id="grades-title"><svg class="ic" aria-hidden="true"><use href="#i-timeline"/></svg>Grades<span class="school-age"></span></h2>
+              <span class="head-note" id="grades-note"></span>
             </div>
             <p class="grade-mean-row" id="grade-mean-row"><span class="grade-mean" id="grade-average">–</span><small class="grade-mean-unit">/ 20</small><span class="grade-class" id="grade-class"></span></p>
             <ul class="grade-list" id="grades"></ul>
           </article>
           <article class="panel timetable" aria-labelledby="timetable-title">
             <div class="head">
-              <h2 class="label" id="timetable-title"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Timetable</h2>
+              <h2 class="label" id="timetable-title"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Timetable<span class="school-age"></span></h2>
               <span class="head-note" id="timetable-note"></span>
             </div>
             <ul class="lessons" id="lessons"></ul>
           </article>
           <article class="panel homework" aria-labelledby="homework-title">
             <div class="head">
-              <h2 class="label" id="homework-title"><svg class="ic" aria-hidden="true"><use href="#i-check_circle"/></svg>Homework</h2>
+              <h2 class="label" id="homework-title"><svg class="ic" aria-hidden="true"><use href="#i-check_circle"/></svg>Homework<span class="school-age"></span></h2>
               <div class="pager" id="homework-pager" aria-hidden="true"></div>
             </div>
             <ul class="tasks" id="homework"></ul>
@@ -366,14 +366,14 @@
         <!-- Now playing: nowplaying.js fills in the cover and the lyrics, and app.js
              holds the dashboard here while music plays. -->
         <section class="page page-now" id="page-now" data-title="Now playing" data-icon="music_note" aria-label="Now playing">
-          <canvas class="np-ambient" aria-hidden="true"></canvas>
+          <div class="np-ambient" aria-hidden="true"></div>
           <div class="np-player">
             <div class="np-stage">
               <div class="np-column">
                 <div class="np-art" aria-hidden="true"></div>
                 <div class="np-meta">
-                  <h2 class="np-title"></h2>
-                  <p class="np-artist"></p>
+                  <h2 class="np-title" dir="auto"></h2>
+                  <p class="np-artist" dir="auto"></p>
                 </div>
                 <div class="np-progress">
                   <div class="np-track"><i class="np-fill"></i></div>
@@ -382,11 +382,6 @@
               </div>
               <div class="np-panel">
                 <div class="np-sheet" tabindex="0"><div class="np-lyrics"></div></div>
-                <!-- A song without words. The icon is Lucide's guitar (ISC, https://lucide.dev/license). -->
-                <div class="np-vacancy" hidden>
-                  <svg class="np-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m11.9 12.1 4.514-4.514"/><path d="M20.1 2.3a1 1 0 0 0-1.4 0l-1.114 1.114A2 2 0 0 0 17 4.828v1.344a2 2 0 0 1-.586 1.414A2 2 0 0 1 17.828 7h1.344a2 2 0 0 0 1.414-.586L21.7 5.3a1 1 0 0 0 0-1.4z"/><path d="m6 16 2 2"/><path d="M8.23 9.85A3 3 0 0 1 11 8a5 5 0 0 1 5 5 3 3 0 0 1-1.85 2.77l-.92.38A2 2 0 0 0 12 18a4 4 0 0 1-4 4 6 6 0 0 1-6-6 4 4 0 0 1 4-4 2 2 0 0 0 1.85-1.23z"/></svg>
-                  <span>This song is instrumental</span>
-                </div>
                 <button class="np-follow" type="button" aria-label="Follow the song again">
                   <svg class="np-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
                 </button>

@@ -1333,7 +1333,10 @@ function navigate(index) {
   const incoming = pageEls[target];
   currentPage = target;
   if (target === HUB_PAGE) advanceHubRange();
-  if (target === PRONOTE_PAGE) pronoteSlide = 0;
+  if (target === PRONOTE_PAGE) {
+    pronoteSlide = 0;
+    renderPronote();
+  }
   if (target === NOW_PAGE) nowPage.setActive(true);
   incoming.classList.add('on');
   /* The grid measures its free space, so it renders once the page is shown. */
@@ -1857,17 +1860,22 @@ const shortDay = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'nume
 let pronoteSlide = 0;
 let pronoteSlides = 1;
 
-const localDay = (ms) => {
-  const date = new Date(ms);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
-const DAY_MS = 24 * 60 * 60_000;
+function schoolDates() {
+  const timeZone = state.pronote?.timeZone ?? 'Europe/Paris';
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone }).format(source.now());
+  const tomorrow = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
+  return { today, tomorrow };
+}
 
-function dueLabel(date) {
-  const today = localDay(Date.now());
+function dueLabel(date, { today, tomorrow }) {
   if (date === today) return 'Today';
-  if (date === localDay(Date.now() + DAY_MS)) return 'Tomorrow';
+  if (date === tomorrow) return 'Tomorrow';
   return shortDay.format(Date.parse(`${date}T12:00:00`));
+}
+
+function schoolEmpty(section, message) {
+  const unavailable = state.pronote?.stale?.includes(section);
+  return el('li', 'school-empty', unavailable ? 'Update unavailable' : message);
 }
 
 /* A grade reads against the class average, whatever its scale. */
@@ -1882,14 +1890,12 @@ function renderGrades(data) {
   setText($('grade-average'), data?.overallAverage === null || data?.overallAverage === undefined ? '–' : frNumber.format(data.overallAverage));
   setText($('grade-class'), data?.classAverage === null || data?.classAverage === undefined ? '' : `class ${frNumber.format(data.classAverage)}`);
   $('grade-mean-row').hidden = data?.overallAverage === null || data?.overallAverage === undefined;
-  $('grades-note').dataset.at = data?.ages?.grades ?? 0;
-  if ($('grades-note').dataset.at === '0') setText($('grades-note'), '');
-  else refreshAges();
+  setText($('grades-note'), data?.period ?? '');
   $('grades').replaceChildren(...(grades.length ? grades.slice(0, GRADE_ROWS).map((grade) => {
     const row = el('li', 'grade');
     row.dataset.level = gradeLevel(grade);
-    const score = el('span', 'grade-score', grade.grade);
-    score.append(el('small', '', `/ ${grade.outOf}`));
+    const score = el('span', 'grade-score', frNumber.format(grade.value));
+    score.append(el('small', '', `/ ${frNumber.format(grade.max)}`));
     const body = el('span', 'grade-text');
     body.append(
       el('span', 'grade-subject', grade.subject),
@@ -1897,29 +1903,37 @@ function renderGrades(data) {
     );
     row.append(body, score);
     return row;
-  }) : [el('li', 'school-empty', 'No grades yet')]));
+  }) : [schoolEmpty('grades', 'No grades yet')]));
 }
 
 function renderTimetable(day) {
+  const now = source.now();
   const lessons = day?.lessons ?? [];
+  const next = lessons.find(lesson => !lesson.canceled && !lesson.exempted && (lesson.endMs ?? Infinity) > now);
+  const start = Math.max(0, Math.min(lessons.indexOf(next), lessons.length - LESSON_ROWS));
   setText($('timetable-note'), day ? schoolDay.format(Date.parse(`${day.date}T12:00:00`)) : '');
-  $('lessons').replaceChildren(...(lessons.length ? lessons.slice(0, LESSON_ROWS).map((lesson) => {
+  $('lessons').replaceChildren(...(lessons.length ? lessons.slice(start, start + LESSON_ROWS).map((lesson) => {
     const row = el('li', 'lesson');
     row.dataset.canceled = lesson.canceled;
     const time = el('span', 'lesson-time', lesson.start);
     time.append(el('small', '', lesson.end));
     const text = el('span', 'lesson-text');
     const meta = el('span', 'lesson-meta');
+    const current = lesson.startMs <= now && now < lesson.endMs && !lesson.canceled && !lesson.exempted;
+    const label = lesson.canceled ? 'Canceled' : lesson.exempted ? 'Exempt' : current ? 'Now' : next === lesson ? 'Next' : '';
+    row.dataset.focus = current || next === lesson;
     const where = [lesson.room, lesson.teacher].filter(Boolean).join(' · ');
-    meta.append(document.createTextNode(where ? `${where} ` : ''), el('span', 'lesson-room', lesson.canceled ? '· Canceled' : ''));
+    if (label) meta.append(el('span', 'lesson-room', label));
+    meta.append(document.createTextNode(label && where ? ` · ${where}` : where));
     text.append(el('span', 'lesson-subject', lesson.subject), meta);
     row.append(time, text);
     return row;
-  }) : [el('li', 'school-empty', day ? 'No more lessons today' : 'No lesson in the next two weeks')]));
+  }) : [schoolEmpty('day', day ? 'No more lessons today' : 'No lesson in the next two weeks')]));
 }
 
 function renderHomework() {
   const homework = state.pronote?.homework ?? [];
+  const dates = schoolDates();
   pronoteSlides = Math.max(1, Math.ceil(homework.length / HOMEWORK_PER_SLIDE));
   if (pronoteSlide >= pronoteSlides) pronoteSlide = 0;
   const start = pronoteSlide * HOMEWORK_PER_SLIDE;
@@ -1932,17 +1946,25 @@ function renderHomework() {
   pager.hidden = pronoteSlides < 2;
   $('homework').replaceChildren(...(homework.length ? homework.slice(start, start + HOMEWORK_PER_SLIDE).map((task) => {
     const row = el('li', 'task');
-    row.dataset.soon = task.dueDate <= localDay(Date.now() + DAY_MS);
+    row.dataset.soon = task.dueDate <= dates.tomorrow;
+    row.dataset.overdue = task.dueDate < dates.today;
     const body = el('div', 'task-body');
     const text = el('p', 'task-text', task.description);
-    text.dataset.files = task.attachments > 0;
-    body.append(el('span', 'task-subject', task.subject), text);
-    row.append(el('span', 'task-due', dueLabel(task.dueDate)), body);
+    const subject = el('span', 'task-subject', task.subject);
+    if (task.attachments) subject.append(el('span', 'task-files', ` · ${plural(task.attachments, 'file')}`));
+    body.append(subject, text);
+    row.append(el('span', 'task-due', dueLabel(task.dueDate, dates)), body);
     return row;
-  }) : [el('li', 'school-empty', 'Nothing to do')]));
+  }) : [schoolEmpty('homework', 'Nothing to do')]));
 }
 
 function renderPronote() {
+  for (const [section, title] of [['grades', 'grades'], ['day', 'timetable'], ['homework', 'homework']]) {
+    const stale = state.pronote?.stale?.includes(section);
+    const age = state.pronote?.ages?.[section];
+    const label = $(`${title}-title`).querySelector('.school-age');
+    setText(label, stale && age ? ` · ${fmtAgo(source.now() - age)}` : '');
+  }
   renderGrades(state.pronote);
   renderTimetable(state.pronote?.day);
   renderHomework();
@@ -2216,7 +2238,7 @@ function leaveNow(move) {
   if (move && currentPage === NOW_PAGE) navigate(nextPage());
 }
 
-const nowPage = createNowPlaying($('page-now'), { player: () => state.player, now: () => source.now() });
+const nowPage = createNowPlaying($('page-now'), { coverNode, player: () => state.player, now: () => source.now() });
 
 /* ---------- Data wiring ---------- */
 const handlers = {

@@ -160,11 +160,12 @@ test('navidrome loads lyrics apart from the poll and attaches them when they arr
       if (id === 'song-3') { res.writeHead(500); res.end('boom'); return undefined; }
       const groups = {
         'song-1': [
+          { lang: 'en', synced: true, line: [null, { start: 0, value: '   ' }] },
           { lang: 'fr', synced: true, line: [{ start: 1219.4, value: 'Sur tes lèvres' }, { start: -5, value: 'Early' }, { value: 'No time' }, { start: 260459, value: '   ' }] },
           { lang: 'en', synced: false, line: [{ value: 'Plain' }] },
         ],
         'song-4': [{ lang: 'en', synced: true, line: [{ value: 'Never timed' }] }],
-        'song-5': [{ lang: 'en', synced: true, line: [{ start: 1000, part: [{ start: 1000, value: 'Word ' }, { start: 1500, value: 'up' }] }] }],
+        'song-5': [{ lang: 'en', synced: true, line: [{ start: 1000, value: '', part: [{ start: 1000, value: 'Word ' }, { start: 1500, value: 'up' }] }] }],
         'song-6': [{ lang: 'en', synced: false, line: [{ value: 'Verse one' }, { value: '' }, { value: 'Verse two' }] }],
       }[id];
       return { 'subsonic-response': { status: 'ok', lyricsList: groups ? { structuredLyrics: groups } : undefined } };

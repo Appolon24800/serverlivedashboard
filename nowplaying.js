@@ -1,16 +1,7 @@
 /* Now playing: the page that holds the dashboard while music plays.
 
-   Layout numbers and motion follow the Sonora app as its web prototype carries
-   them: springs stepped with gpui's analytic propagator and spans from
-   `ui::Motion`. The ambient field is ported from the app's `waves.wgsl`, with
-   its colours taken from the cover.
-
-   Two things differ from the prototype, so that a whole song stays light on the
-   tablet: the active verse grows by a transform, so nothing in it is placed
-   again while it grows, and the fill is plain. Each visual line of a verse has
-   one copy of its words, shown from the left as the song reaches it, where the
-   app's letters rise, swell and glow. app.js switches to this page when
-   playback starts. */
+   Sonora-style springs move each verse. Each visual line has one clipped
+   copy for karaoke. The background stays still between track changes. */
 
 const clamp = (value, least, most) => Math.min(Math.max(value, least), most);
 
@@ -36,13 +27,8 @@ const VERSE_PADDING = 0.15;
 const VERSE_SIDE_PADDING = 0.45;
 const VERSE_FADE = 1.25;
 const PAST = 0.4;
-const AHEAD = 0.6;
-const QUIET = 0.56;
-const BLUR = 0.13;
-const HAZE = 0.45;
-const VEIL = 0.3;
-const HAZE_STEP = 0.25;
-const HAZE_LEAST = 0.3;
+const AHEAD = 0.7;
+const QUIET = 0.72;
 const REVEAL = 1.2;
 /* The lyrics scale from the panel they have: this many rows fill its height, and this
    many verse sizes across its width leave room for about thirty characters a line. */
@@ -194,303 +180,19 @@ const lagSpring = (along) => {
   );
 };
 
-// ---------- the ambient field, from the app's waves.wgsl ----------
-
-// The hues a cover hands the field when it has none of its own: a warm amber
-// and, as runner-up, a rose red.
-const FALLBACK_TINT = { h: 0.075, s: 0.6 };
-const FALLBACK_SECOND = { h: 0.97, s: 0.55 };
-// Theme::dark()'s page colour, which the stage is cut from.
-const PAGE = [11 / 255, 11 / 255, 11 / 255];
-// How much of itself the field keeps under the dark overlay that holds
-// lyrics readable over it.
-const SHADE = 0.55;
-
-const VERTEX = `#version 300 es
-void main() {
-  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}`;
-
-const FRAGMENT = `#version 300 es
-precision highp float;
-
-uniform vec2 uSize;
-uniform float uTime;
-uniform vec3 uColors[5];
-uniform vec3 uStage;
-
-out vec4 fragColor;
-
-const float PEAK = 0.72;
-const float DENSITY = 3.0;
-const float SOFTNESS = 2.2;
-const float VIGNETTE = 0.6;
-const float CEILING = 0.18;
-
-float cellHash(vec2 cell) {
-  vec2 p = fract(cell * vec2(0.1618034, 0.2718282));
-  p += dot(p, p.yx + vec2(41.31, 17.47));
-  return fract(p.x * p.y * 95.4307);
-}
-
-vec2 quintic(vec2 t) {
-  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
-
-float gradient(vec2 cell, vec2 offset) {
-  uint h = uint(cellHash(cell) * 16.0);
-  float x = ((h & 1u) != 0u) ? 1.0 : -1.0;
-  float y = ((h & 2u) != 0u) ? 1.0 : -1.0;
-  vec2 axis = ((h & 8u) != 0u) ? vec2(0.0, y) : vec2(x, 0.0);
-  vec2 g = ((h & 4u) != 0u) ? vec2(x, y) * 0.70710678 : axis;
-  return dot(g, offset);
-}
-
-float gradientNoise(vec2 p) {
-  vec2 cell = floor(p);
-  vec2 local = fract(p);
-  vec2 f = quintic(local);
-  float a = gradient(cell, local);
-  float b = gradient(cell + vec2(1.0, 0.0), local - vec2(1.0, 0.0));
-  float c = gradient(cell + vec2(0.0, 1.0), local - vec2(0.0, 1.0));
-  float d = gradient(cell + vec2(1.0, 1.0), local - vec2(1.0, 1.0));
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y) * 1.4142;
-}
-
-vec2 rotate(vec2 v, float angle) {
-  float c = cos(angle);
-  float s = sin(angle);
-  return vec2(c * v.x + s * v.y, c * v.y - s * v.x);
-}
-
-float pool(vec2 q, float scale, vec2 seed, vec2 drift, float soft) {
-  float reach = 0.4 * soft;
-  return smoothstep(0.2 - reach, 0.2 + reach, gradientNoise(q * scale + seed + drift));
-}
-
-float interleavedNoise(vec2 fragCoord) {
-  return fract(52.9829189 * fract(dot(floor(fragCoord), vec2(0.06711056, 0.00583715))));
-}
-
-vec3 dither(vec3 rgb, vec2 fragCoord) {
-  float a = interleavedNoise(fragCoord);
-  float b = interleavedNoise(fragCoord + vec2(113.0, 71.0));
-  return rgb + vec3((a + b - 1.0) / 255.0);
-}
-
-void main() {
-  vec2 frag = gl_FragCoord.xy;
-  vec2 position = vec2(frag.x, uSize.y - frag.y);
-  vec2 uv = position / uSize;
-  float t = uTime;
-
-  vec2 p = (position - uSize * 0.5) / max(sqrt(uSize.x * uSize.y), 1.0) * DENSITY;
-
-  vec2 pivot = vec2(0.23 + 0.3 * sin(t * 0.031), -0.17 + 0.25 * cos(t * 0.023));
-  float turn = 1.2 * gradientNoise(p * 0.55 + vec2(t * 0.045, 3.1));
-  vec2 q = rotate(p - pivot, turn) + pivot;
-  q += 0.26 * vec2(
-    gradientNoise(q * 1.05 + vec2(0.0, t * 0.06)),
-    gradientNoise(q * 1.05 + vec2(5.2, -t * 0.05))
-  );
-  q.x += 0.07 * sin(q.y * 2.2 + t * 0.21);
-  q.y += 0.06 * sin(q.x * 2.9 - t * 0.17);
-
-  vec3 color = uStage;
-  color = mix(color, uColors[0], PEAK * pool(q, 1.1, vec2(1.3, 0.0), vec2(t * 0.05, 0.0), SOFTNESS));
-  color = mix(color, uColors[1], PEAK * pool(q, 1.3, vec2(-4.7, 2.2), vec2(0.0, -t * 0.055), SOFTNESS));
-  color = mix(color, uColors[2], PEAK * pool(q, 1.0, vec2(7.1, -3.4), vec2(-t * 0.045, 0.0), SOFTNESS));
-  color = mix(color, uColors[3], PEAK * pool(q, 1.2, vec2(-2.6, -6.3), vec2(0.0, t * 0.04), SOFTNESS));
-  color = mix(color, uColors[4], PEAK * pool(q, 1.15, vec2(9.4, 5.8), vec2(t * 0.035, -t * 0.03), SOFTNESS));
-
-  float edge = length((uv - vec2(0.5)) * 2.0) * 0.7071;
-  color *= 1.0 - VIGNETTE * smoothstep(0.15, 1.0, edge);
-
-  float level = dot(color, vec3(0.2126, 0.7152, 0.0722));
-  if (level > CEILING) {
-    color *= (CEILING + (level - CEILING) * 0.35) / level;
-  }
-
-  fragColor = vec4(dither(color, frag), 1.0);
-}`;
-
-// Hsla to sRGB channels, as gpui reads a colour.
-const hsl = (h, s, l) => {
-  const k = (n) => (n + h * 12) % 12;
-  const a = s * Math.min(l, 1 - l);
-  const channel = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-  return [channel(0), channel(8), channel(4)];
-};
-
-/* Ambient::colors, cut by the dark overlay the way `shaded` does it. The field
-   lays them down as base, highlight, shadow, deep and runner-up. */
-function fieldColors(tint, second) {
-  const accent = { h: tint.h, s: clamp(tint.s, 0.6, 0.85), l: 0.44 };
-  const base = {
-    h: accent.h,
-    s: clamp(accent.s * 0.9 + 0.04, 0.45, 0.75),
-    l: clamp(0.4 + (accent.l - 0.45) * 0.5, 0.28, 0.52),
-  };
-  const other = {
-    h: second.h,
-    s: clamp(second.s * 0.9, 0.4, 0.72),
-    l: clamp(0.38 + (0.45 - 0.45) * 0.5, 0.28, 0.5),
-  };
-  const colors = [
-    base,
-    { h: base.h, s: clamp(base.s - 0.08, 0.4, 0.75), l: clamp(base.l + 0.14, 0.3, 0.62) },
-    other,
-    { h: base.h, s: clamp(base.s + 0.04, 0.45, 0.8), l: clamp(base.l - 0.13, 0.18, 0.45) },
-    { h: (base.h + 0.97) % 1, s: clamp(base.s - 0.02, 0.4, 0.78), l: clamp(base.l - 0.16, 0.16, 0.4) },
-  ];
-  const kept = 1 - SHADE;
-  return [colors[0], colors[1], colors[3], colors[4], colors[2]]
-    .map((color) => hsl((color.h + 1) % 1, color.s, color.l).map((value) => value * kept))
-    .flat();
-}
-
-/* The cover's palette: its most saturated hue, and as runner-up the best hue at
-   least a sixth of the wheel away. A grey cover gives nothing. */
-function paletteOf(image) {
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = 32;
-    canvas.height = 32;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    context.drawImage(image, 0, 0, 32, 32);
-    const data = context.getImageData(0, 0, 32, 32).data;
-    const bins = 36;
-    const weight = new Float64Array(bins);
-    const strong = new Float64Array(bins);
-    for (let index = 0; index < data.length; index += 4) {
-      const r = data[index] / 255;
-      const g = data[index + 1] / 255;
-      const b = data[index + 2] / 255;
-      const most = Math.max(r, g, b);
-      const least = Math.min(r, g, b);
-      const chroma = most - least;
-      const lightness = (most + least) / 2;
-      if (lightness < 0.08 || lightness > 0.92 || chroma < 0.04) continue;
-      const saturation = chroma / (1 - Math.abs(2 * lightness - 1));
-      let hue;
-      if (most === r) hue = (g - b) / chroma + (g < b ? 6 : 0);
-      else if (most === g) hue = (b - r) / chroma + 2;
-      else hue = (r - g) / chroma + 4;
-      const bin = Math.min(bins - 1, Math.floor((hue / 6) * bins));
-      weight[bin] += saturation * saturation;
-      strong[bin] += saturation ** 3;
-    }
-    const rank = [...weight.keys()].sort((a, b) => weight[b] - weight[a]);
-    const first = rank[0];
-    if (weight[first] < 4) return null;
-    const away = (bin) => {
-      const distance = Math.abs(bin - first);
-      return Math.min(distance, bins - distance) >= bins / 6;
-    };
-    const next = rank.find((bin) => away(bin) && weight[bin] >= weight[first] * 0.2);
-    const mean = (bin) => strong[bin] / weight[bin];
-    return {
-      tint: { h: (first + 0.5) / bins, s: mean(first) },
-      second: next === undefined
-        ? { h: (((first + 0.5) / bins - 0.1) + 1) % 1, s: mean(first) * 0.9 }
-        : { h: (next + 0.5) / bins, s: mean(next) },
-    };
-  } catch {
-    return null;
-  }
-}
-
-/* Five soft pools of colour drift over a stage, shaded down so lyrics stay readable
-   on top. The field is drawn at a quarter of the page's pixels and stretched back
-   over it, as the app does: nothing in it is sharper than a blur. */
-function createAmbient(canvas) {
-  const fallback = () => {
-    canvas.style.background = 'radial-gradient(120% 90% at 30% 20%, #2a1c10 0%, #140d08 45%, #0b0b0b 100%)';
-    return null;
-  };
-  const gl = canvas.getContext('webgl2', {
-    antialias: false,
-    alpha: false,
-    depth: false,
-    stencil: false,
-    powerPreference: 'low-power',
-  });
-  if (!gl) return fallback();
-
-  let program;
-  try {
-    const compile = (type, source) => {
-      const shader = gl.createShader(type);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        throw new Error(gl.getShaderInfoLog(shader) || 'shader failed');
-      }
-      return shader;
-    };
-    program = gl.createProgram();
-    gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(program) || 'program failed');
-    }
-  } catch (error) {
-    console.warn('ambient:', error);
-    return fallback();
-  }
-  gl.useProgram(program);
-  gl.bindVertexArray(gl.createVertexArray());
-
-  const uSize = gl.getUniformLocation(program, 'uSize');
-  const uTime = gl.getUniformLocation(program, 'uTime');
-  const uColors = gl.getUniformLocation(program, 'uColors');
-  gl.uniform3fv(gl.getUniformLocation(program, 'uStage'), PAGE.map((channel) => channel * (1 - SHADE)));
-  gl.uniform3fv(uColors, fieldColors(FALLBACK_TINT, FALLBACK_SECOND));
-
-  /* The shader takes its size and position in the same pixels, so the pattern is
-     the same at any resolution. A frame is drawn only when the field changed. */
-  let drawn = -1;
-  const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.max(1, Math.ceil((canvas.clientWidth * dpr) / 4));
-    const height = Math.max(1, Math.ceil((canvas.clientHeight * dpr) / 4));
-    if (canvas.width === width && canvas.height === height) return;
-    canvas.width = width;
-    canvas.height = height;
-    gl.viewport(0, 0, width, height);
-    gl.uniform2f(uSize, width, height);
-    drawn = -1;
-  };
-  new ResizeObserver(resize).observe(canvas);
-  resize();
-
-  return {
-    setTint(tint, second) {
-      gl.uniform3fv(uColors, fieldColors(tint ?? FALLBACK_TINT, second ?? FALLBACK_SECOND));
-      drawn = -1;
-    },
-    draw(time) {
-      if (time === drawn) return;
-      drawn = time;
-      gl.uniform1f(uTime, time);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    },
-  };
-}
-
 // ---------- from structured lyrics to the sheet ----------
 
 const bare = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
-const backstage = (text) => /^[([].*[)\]]$/.test(text);
+const backstage = (text) => /^[([（].*[)\]）]$/.test(text);
 const seconds = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? ms / 1000 : null);
 
 /* A line that says the track has no words. A lyrics provider answers an instrumental
    track with a sheet of nothing else, as the Navidrome lyrics plugin does. */
 const wordless = (text) => {
   const words = bare(text).toLowerCase();
-  return words === '' || words.includes('instrumental');
+  return /^(?:instrumental(?: version)?|no lyrics(?: available)?|lyrics (?:unavailable|not found))?$/.test(
+    words.replace(/^[\s\p{P}\p{S}\u200b]+|[\s\p{P}\p{S}\u200b]+$/gu, ''),
+  );
 };
 
 /* Wide CJK characters wrap and sweep individually, keeping closing punctuation
@@ -513,8 +215,9 @@ const CJK_ATTACH_LEFT = new Set([...'「『（【〈《〔']);
 const canSplitCjk = (left, right) =>
   isWide(left) && isWide(right) && !CJK_ATTACH_RIGHT.has(right) && !CJK_ATTACH_LEFT.has(left);
 
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 function splitFragments(text) {
-  const chars = [...text];
+  const chars = graphemes ? Array.from(graphemes.segment(text), item => item.segment) : [...text];
   const fragments = [];
   let start = 0;
   let spacing = false;
@@ -596,17 +299,16 @@ function wordsFor(line, hold) {
    their word timings, the breaks between them, and where the song ends. Lyrics
    without times become a plain list. */
 function songOf(lyrics, duration) {
-  const source = lyrics?.lines ?? [];
+  const source = Array.isArray(lyrics?.lines) ? lyrics.lines.filter(Boolean) : [];
   const raw = source.map((line) => ({
     rawValue: String(line.value ?? ''),
     text: bare(line.value),
     start: seconds(line.start),
     parts: Array.isArray(line.part) && line.part.length ? line.part : null,
   }));
-  if (!raw.length) return { timed: false, lines: [], breaks: [], end: duration || 0 };
-  /* A sheet of nothing but such lines is the song's whole answer. */
-  if (raw.every((line) => wordless(line.text))) {
-    return { timed: false, lines: [], breaks: [], end: duration || 0, wordless: true };
+
+  if (raw.every(line => line.rawValue.split(/\r?\n/).every(wordless))) {
+    return { timed: false, lines: [], breaks: [], end: duration || 0 };
   }
   const timed = lyrics.synced === true && raw.every((line) => line.start !== null);
   if (!timed) {
@@ -645,7 +347,11 @@ function songOf(lyrics, duration) {
   });
   const breaks = [];
   lines.forEach((line, index) => {
-    line.words = wordsFor(line, index === lines.length - 1);
+    // Let the browser shape bidirectional text and wrap long unspaced runs.
+    // These verses light as a whole because a left-to-right clip would misalign.
+    const natural = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(line.text)
+      || (/\S{16}/u.test(line.text) && splitFragments(line.text).some(part => [...part.trim()].length > 15));
+    line.words = natural ? [] : wordsFor(line, index === lines.length - 1);
     const before = index === 0 ? 0 : lines[index - 1].end;
     if (line.start - before >= INSTRUMENTAL_BREAK) breaks.push({ before: index, start: before, end: line.start });
   });
@@ -659,7 +365,6 @@ const mix = (from, to, delta) =>
   from.map((channel, index) => channel + (to[index] - channel) * delta);
 const MUSIC_NOTE =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="18" r="4"/><path d="M12 18V2l7 4"/></svg>';
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 const clock = (seconds) => {
   const whole = Math.max(Math.floor(seconds), 0);
@@ -684,7 +389,8 @@ function style(node, property, value) {
 }
 
 /* `sourceNow` is the clock that dates the player's position: the source's, not this device's. */
-function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
+function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date.now }) {
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const sheet = page.querySelector('.np-sheet');
   const lyrics = page.querySelector('.np-lyrics');
   const follow = page.querySelector('.np-follow');
@@ -695,8 +401,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   const elapsed = page.querySelector('.np-elapsed');
   const total = page.querySelector('.np-total');
   const panel = page.querySelector('.np-panel');
-  const vacancy = page.querySelector('.np-vacancy');
-  const ambient = createAmbient(page.querySelector('.np-ambient'));
+  const backdrop = page.querySelector('.np-ambient');
 
   const state = {
     position: 0,
@@ -723,8 +428,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     flying: false,
     flew: true,
     lastFrame: 0,
-    drift: 0,
-    lastHaze: -1,
     idle: 0,
   };
   let song = { timed: false, lines: [], breaks: [], end: 0 };
@@ -743,6 +446,10 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     const base = el('span', 'np-base');
     const sung = el('span', 'np-sung');
     sung.setAttribute('aria-hidden', 'true');
+    if (!line.words.length) {
+      base.dir = 'auto';
+      base.textContent = line.text;
+    }
     primary.append(base, sung);
 
     line.words.forEach((word, index) => {
@@ -759,6 +466,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       const inner = el('div', 'np-lanes-inner');
       line.lanes.forEach((lane) => {
         const node = el('div', 'np-lane');
+        node.dir = 'auto';
         node.textContent = lane.text;
         inner.append(node);
         lane.el = node;
@@ -770,10 +478,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     }
 
     row.append(content);
-    line.row = row;
-    line.content = content;
-    line.primary = primary;
-    line.base = base;
     Object.assign(line, { row, content, primary, base, sung, rows: [], shown: false });
     return row;
   };
@@ -807,7 +511,9 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
           gap.setAttribute('aria-hidden', 'true');
           body.append(gap);
         } else {
-          body.append(el('div', 'np-plain-line', line.text));
+          const verse = el('div', 'np-plain-line', line.text);
+          verse.dir = 'auto';
+          body.append(verse);
         }
       });
       plainEl = body;
@@ -827,7 +533,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       departing: null,
       arrivedAt: -1,
       departedAt: -1,
-      lastHaze: -1,
       follow: { position: 0, velocity: 0 },
       seen: 0,
       plainShift: 0,
@@ -879,7 +584,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     const cover = Math.max(
       Math.min(
         (page.clientHeight - (COLUMN_BELOW + 2 * COVER_MARGIN) * rem) / (1 + COLUMN_BESIDE_COVER / COVER_BASE),
-        page.clientWidth * COVER_SHARE,
+        page.clientWidth * (song.lines.length ? COVER_SHARE : 0.8),
         COVER_MOST * rem,
       ),
       96,
@@ -916,7 +621,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     /* The copies lie on the words, so a new size means placing them again. */
     buildSung();
     makeRoom();
-    updateHaze(true);
+    markVisible();
     pinNow();
   };
 
@@ -1188,7 +893,7 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       }
       line.lanes.forEach((lane) => {
         const lit = active && state.position >= lane.start && state.position < lane.end;
-        lane.el.classList.toggle('np-lit', lit);
+        lane.el.classList.toggle('np-active', lit);
       });
     });
   };
@@ -1214,42 +919,16 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     });
   };
 
-  // ---------- haze ----------
-
-  const updateHaze = (force) => {
+  // Only visible verses need spring motion as the sheet scrolls.
+  const markVisible = () => {
     if (!song.timed) return;
     const top = sheet.scrollTop;
-    if (!force && top === state.lastHaze) return;
-    state.lastHaze = top;
-    const view = state.viewHeight || sheet.clientHeight;
-    song.lines.forEach((line) => haze(line.row, line.top ?? line.row.offsetTop, top, view, state.active === line.index, line.row));
-    song.breaks.forEach((brk) => haze(brk.el, brk.top ?? brk.row.offsetTop, top, view, state.breaking === brk, brk.row));
-  };
-
-  /* Verses away from the pin soften and dim. Rows out of sight carry no filter
-     and are marked so, which also keeps them from lagging behind the sheet:
-     the compositor then has only the visible verses to blur and to move. */
-  const haze = (element, rowTop, scrollTop, view, active, moved) => {
-    const top = rowTop - scrollTop;
-    moved.near = top >= -state.lineHeight * 3 && top < view;
-    if (!moved.near) {
-      style(element, 'filter', '');
-      style(element, 'opacity', '');
-      return;
-    }
-    let softness = 0;
-    if (!active) {
-      const travel = top - view * PIN;
-      const reach = travel >= 0 ? view * (1 - PIN) : view * PIN;
-      const along = clamp(travel / Math.max(reach, 1), -1, 1);
-      softness = Math.abs(along) ** HAZE;
-    }
-    const blur = state.verse * BLUR * softness;
-    const stepped = HAZE_STEP * Math.round(blur / HAZE_STEP);
-    style(element, 'filter', stepped > HAZE_LEAST ? `blur(${stepped}px)` : '');
-    // Opacity moves in steps of a hundredth, so a row scrolling past is not
-    // rewritten on every frame for a change no one can see.
-    style(element, 'opacity', Math.round((1 - VEIL * softness) * 100) / 100);
+    const mark = item => {
+      const offset = item.top - top;
+      item.row.near = offset >= -state.lineHeight * 3 && offset < state.viewHeight;
+    };
+    song.lines.forEach(mark);
+    song.breaks.forEach(mark);
   };
 
   // ---------- following ----------
@@ -1468,34 +1147,25 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     setText(artist, player?.artist ?? '');
   };
 
-  /* The cover gives the ambient field its hues. A cover that fails, or none at
-     all, leaves the fallback colours. */
-  const setArt = (url) => {
-    if (url === artKey) return;
-    artKey = url;
+  const setArt = (player) => {
+    const url = player?.artUrl;
+    const key = url || trackKey;
+    if (key === artKey) return;
+    artKey = key;
     art.replaceChildren();
-    if (!url) {
-      ambient?.setTint(null, null);
-      return;
-    }
-    const image = new Image();
-    image.alt = '';
-    image.decoding = 'async';
-    image.className = 'np-cover';
-    image.addEventListener('load', () => {
-      image.classList.add('np-on');
-      const palette = paletteOf(image);
-      ambient?.setTint(palette?.tint, palette?.second);
-    }, { once: true });
-    image.addEventListener('error', () => image.remove(), { once: true });
-    image.src = url;
-    art.append(image);
+    backdrop.replaceChildren();
+    if (!player) return;
+    const cover = () => coverNode(url, player.art, player.title ?? '');
+    art.append(cover());
+    backdrop.append(cover());
   };
 
   const setLyrics = (lyrics, duration) => {
-    lyricsSeen = lyrics;
-    song = lyrics ? songOf(lyrics, duration) : { timed: false, lines: [], breaks: [], end: duration || 0 };
-    vacancy.hidden = !song.wordless;
+    const signature = JSON.stringify([duration, lyrics]);
+    if (signature === lyricsSeen) return;
+    lyricsSeen = signature;
+    song = songOf(lyrics, duration);
+    page.classList.toggle('np-solo', !song.lines.length);
     buildSheet();
     buildKaraoke();
     layout();
@@ -1520,7 +1190,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
     if (song.timed) {
       const brk = activeBreakAt(state.position);
       const active = brk ? null : activeLineAt(state.position);
-      const changed = active !== state.active || brk !== state.breaking;
       if (active !== state.active) {
         if (state.active !== null && state.active !== undefined) {
           state.departing = state.active;
@@ -1530,9 +1199,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
         state.active = active;
       }
       if (brk !== state.breaking) state.breaking = brk;
-      // The verse that just started singing sheds its blur at once, whether or
-      // not the sheet is scrolling.
-      if (changed) updateHaze(true);
       updateVerses();
       updateLanes();
       updateSung();
@@ -1551,10 +1217,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       // The source dates the position it reports, so the position advances on the source's clock.
       const advance = player.playing ? (sourceNow() - player.at) / 1000 : 0;
       state.position = clamp((player.position ?? 0) + advance, 0, song.end || player.duration || Infinity);
-      if (player.playing && !reducedMotion.matches) {
-        state.drift += dt;
-        ambient?.draw(state.drift);
-      }
     }
     update();
     followStep(Math.min(dt, 0.064), player);
@@ -1579,9 +1241,10 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       trackKey = key;
       lyricsSeen = undefined;
       setMeta(player);
-      setArt(player.artUrl ?? null);
     }
-    if (player.lyrics !== lyricsSeen) setLyrics(player.lyrics, player.duration);
+    setArt(player);
+    // Live updates deserialize the same lyrics again. Keep the current scroll position.
+    setLyrics(player.lyrics, player.duration);
   };
 
   let laidOut = false;
@@ -1602,7 +1265,6 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
       laidOut = true;
     }
     state.lastFrame = performance.now() / 1000;
-    ambient?.draw(state.drift);
     raf = requestAnimationFrame(frame);
   };
 
@@ -1613,13 +1275,14 @@ function createNowPlaying(page, { player: read, now: sourceNow = Date.now }) {
   /* The sung copies lie on the words, so they are placed again once the
      font is in. */
   document.fonts?.ready.then(relayout);
+  document.fonts?.addEventListener('loadingdone', relayout);
 
   follow.addEventListener('click', repin);
   sheet.addEventListener('wheel', unpin, { passive: true });
   sheet.addEventListener('touchmove', unpin, { passive: true });
-  sheet.addEventListener('scroll', () => updateHaze(false), { passive: true });
+  sheet.addEventListener('scroll', markVisible, { passive: true });
 
   return { setPlayer, setActive };
 }
 
-export { createNowPlaying };
+export { createNowPlaying, songOf };

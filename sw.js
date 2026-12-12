@@ -1,4 +1,4 @@
-const CACHE_NAME = 'server-live-v30';
+const CACHE_NAME = 'server-live-v31';
 const APP_SHELL = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const APP_SHELL = [
   './assets/icon-192.png',
   './assets/icon-512.png',
   './assets/icons/duolingo-fire.svg',
+  './assets/fonts/noto-sans-kr-korean-600-normal.woff2',
   './assets/fonts/roboto-latin-wght-normal.woff2'
 ];
 
