@@ -1266,7 +1266,7 @@ function resumeRotation() {
   } else if (currentPage === PRONOTE_PAGE && pronoteSlides > 1) {
     detailTimer = setInterval(() => {
       pronoteSlide = (pronoteSlide + 1) % pronoteSlides;
-      renderHomework();
+      renderPronote();
     }, PRONOTE_SLIDE_MS);
   } else if (limitPages > 1) {
     detailTimer = setInterval(() => {
@@ -1852,7 +1852,8 @@ function renderCs2() {
 /* ---------- Pronote ---------- */
 const HOMEWORK_PER_SLIDE = 4;
 const PRONOTE_SLIDE_MS = 10_000;
-const GRADE_ROWS = 8;
+const GRADES_PER_SLIDE = 4;
+const GRADE_LIMIT = 8;
 const LESSON_ROWS = 8;
 const frNumber = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
 const schoolDay = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -1878,30 +1879,39 @@ function schoolEmpty(section, message) {
   return el('li', 'school-empty', unavailable ? 'Update unavailable' : message);
 }
 
-/* A grade reads against the class average, whatever its scale. */
-function gradeLevel(grade) {
-  if (grade.value === null || grade.average === null || !grade.max) return 'mid';
-  const gap = (grade.value - grade.average) * 20 / grade.max;
-  return gap >= -1 ? 'good' : gap >= -4 ? 'mid' : 'crit';
+// Keep the same subject and color across lessons, assignments and marks.
+const schoolSubjects = new Map([
+  ['FRANCAIS', ['Français', '#ffb4ac']],
+  ['MATHEMATIQUES', ['Mathématiques', '#94c9ff']],
+  ['ENSEIGN.SCIENTIFIQUE', ['Enseignement scientifique', '#8adbc9']],
+  ['NUMERIQUE SC.INFORM.', ['NSI', '#bbadff']],
+  ['LLC ANGL.MOND.CONT.', ['Anglais monde contemporain', '#ffd095']],
+  ['ANGLAIS LV1', ['Anglais LV1', '#ffb9da']],
+  ['ALLEMAND LV2', ['Allemand LV2', '#bada8c']],
+  ['HISTOIRE-GEOGRAPHIE', ['Histoire-géographie', '#ffbd86']],
+  ['ENS. MORAL & CIVIQUE', ['Enseignement moral et civique', '#aed0ff']],
+]);
+
+function subjectLabel(row, subject) {
+  const [name, color] = schoolSubjects.get(subject) ?? [subject, 'var(--md-primary)'];
+  row.style.setProperty('--subject', color);
+  return el('span', 'school-subject', name);
 }
 
 function renderGrades(data) {
-  const grades = data?.grades ?? [];
+  const grades = (data?.grades ?? []).slice(0, GRADE_LIMIT);
+  const page = pronoteSlide % Math.max(1, Math.ceil(grades.length / GRADES_PER_SLIDE));
+  const start = page * GRADES_PER_SLIDE;
   setText($('grade-average'), data?.overallAverage === null || data?.overallAverage === undefined ? '–' : frNumber.format(data.overallAverage));
-  setText($('grade-class'), data?.classAverage === null || data?.classAverage === undefined ? '' : `class ${frNumber.format(data.classAverage)}`);
+  setText($('grade-class'), data?.classAverage === null || data?.classAverage === undefined ? '' : `Class ${frNumber.format(data.classAverage)}`);
   $('grade-mean-row').hidden = data?.overallAverage === null || data?.overallAverage === undefined;
   setText($('grades-note'), data?.period ?? '');
-  $('grades').replaceChildren(...(grades.length ? grades.slice(0, GRADE_ROWS).map((grade) => {
+  $('grades').replaceChildren(...(grades.length ? grades.slice(start, start + GRADES_PER_SLIDE).map((grade) => {
     const row = el('li', 'grade');
-    row.dataset.level = gradeLevel(grade);
     const score = el('span', 'grade-score', frNumber.format(grade.value));
     score.append(el('small', '', `/ ${frNumber.format(grade.max)}`));
-    const body = el('span', 'grade-text');
-    body.append(
-      el('span', 'grade-subject', grade.subject),
-      el('span', 'grade-avg', grade.average === null ? '' : `class avg ${frNumber.format(grade.average)}`),
-    );
-    row.append(body, score);
+    const average = grade.average == null ? '' : `Class ${frNumber.format(grade.average)}`;
+    row.append(subjectLabel(row, grade.subject), score, el('span', 'grade-avg', average));
     return row;
   }) : [schoolEmpty('grades', 'No grades yet')]));
 }
@@ -1918,15 +1928,13 @@ function renderTimetable(day) {
     const time = el('span', 'lesson-time', lesson.start);
     time.append(el('small', '', lesson.end));
     const text = el('span', 'lesson-text');
-    const meta = el('span', 'lesson-meta');
     const current = lesson.startMs <= now && now < lesson.endMs && !lesson.canceled && !lesson.exempted;
     const label = lesson.canceled ? 'Canceled' : lesson.exempted ? 'Exempt' : current ? 'Now' : next === lesson ? 'Next' : '';
     row.dataset.focus = current || next === lesson;
     const where = [lesson.room, lesson.teacher].filter(Boolean).join(' · ');
-    if (label) meta.append(el('span', 'lesson-room', label));
-    meta.append(document.createTextNode(label && where ? ` · ${where}` : where));
-    text.append(el('span', 'lesson-subject', lesson.subject), meta);
+    text.append(subjectLabel(row, lesson.subject), el('span', 'lesson-meta', where));
     row.append(time, text);
+    if (label) row.append(el('span', 'lesson-status', label));
     return row;
   }) : [schoolEmpty('day', day ? 'No more lessons today' : 'No lesson in the next two weeks')]));
 }
@@ -1934,31 +1942,31 @@ function renderTimetable(day) {
 function renderHomework() {
   const homework = state.pronote?.homework ?? [];
   const dates = schoolDates();
-  pronoteSlides = Math.max(1, Math.ceil(homework.length / HOMEWORK_PER_SLIDE));
-  if (pronoteSlide >= pronoteSlides) pronoteSlide = 0;
-  const start = pronoteSlide * HOMEWORK_PER_SLIDE;
+  const pages = Math.max(1, Math.ceil(homework.length / HOMEWORK_PER_SLIDE));
+  const start = (pronoteSlide % pages) * HOMEWORK_PER_SLIDE;
   const pager = $('homework-pager');
-  pager.replaceChildren(...Array.from({ length: pronoteSlides }, (_, index) => {
-    const dot = el('i');
-    dot.classList.toggle('on', index === pronoteSlide);
-    return dot;
-  }));
-  pager.hidden = pronoteSlides < 2;
+  setText(pager, pages > 1 ? `${start + 1}–${Math.min(start + HOMEWORK_PER_SLIDE, homework.length)} of ${homework.length}` : '');
   $('homework').replaceChildren(...(homework.length ? homework.slice(start, start + HOMEWORK_PER_SLIDE).map((task) => {
     const row = el('li', 'task');
     row.dataset.soon = task.dueDate <= dates.tomorrow;
     row.dataset.overdue = task.dueDate < dates.today;
-    const body = el('div', 'task-body');
-    const text = el('p', 'task-text', task.description);
-    const subject = el('span', 'task-subject', task.subject);
+    const head = el('div', 'task-heading');
+    const subject = subjectLabel(row, task.subject);
     if (task.attachments) subject.append(el('span', 'task-files', ` · ${plural(task.attachments, 'file')}`));
-    body.append(subject, text);
-    row.append(el('span', 'task-due', dueLabel(task.dueDate, dates)), body);
+    const due = dueLabel(task.dueDate, dates);
+    head.append(subject, el('span', 'task-due', task.dueDate < dates.today ? `Overdue · ${due}` : due));
+    row.append(head, el('p', 'task-text', task.description));
     return row;
   }) : [schoolEmpty('homework', 'Nothing to do')]));
 }
 
 function renderPronote() {
+  const data = state.pronote;
+  pronoteSlides = Math.max(
+    1, Math.ceil(Math.min(data?.grades?.length ?? 0, GRADE_LIMIT) / GRADES_PER_SLIDE),
+    Math.ceil((data?.homework?.length ?? 0) / HOMEWORK_PER_SLIDE),
+  );
+  if (pronoteSlide >= pronoteSlides) pronoteSlide = 0;
   for (const [section, title] of [['grades', 'grades'], ['day', 'timetable'], ['homework', 'homework']]) {
     const stale = state.pronote?.stale?.includes(section);
     const age = state.pronote?.ages?.[section];
