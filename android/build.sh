@@ -8,7 +8,11 @@ OUT="$ANDROID_DIR/build"
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 TOOLS="$SDK/build-tools/36.0.0"
 PLATFORM="$SDK/platforms/android-36/android.jar"
+# Release builds set KEYSTORE, KEY_ALIAS, KEYSTORE_PASSWORD and KEY_PASSWORD. Without them the debug key
+# signs. The passwords reach apksigner through the environment, never on its command line.
 KEYSTORE="${KEYSTORE:-$HOME/.android/debug.keystore}"
+export KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD:-android}"
+export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
 VERSION_CODE="${VERSION_CODE:-1}"
 VERSION_NAME="${VERSION_NAME:-1.0}"
 
@@ -34,13 +38,16 @@ cp "$ROOT/assets/icon-512.png" "$OUT/res/drawable-nodpi/ic_launcher.png"
   --target-sdk-version 36 \
   --version-code "$VERSION_CODE" \
   --version-name "$VERSION_NAME" \
+  --proguard "$OUT/manifest-rules.pro" \
   "$OUT/resources.zip"
 
 javac -proc:none -source 11 -target 11 -Xlint:-options \
   -classpath "$PLATFORM" \
   -d "$OUT/classes" \
   $(find "$ANDROID_DIR/src" -name '*.java')
-"$TOOLS/d8" --release --min-api 30 --lib "$PLATFORM" --output "$OUT/dex" \
+# R8 shrinks and optimizes the code. aapt2's rules keep every class the manifest names.
+java -cp "$TOOLS/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 30 --lib "$PLATFORM" \
+  --pg-conf "$OUT/manifest-rules.pro" --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class')
 
 (cd "$OUT/dex" && zip -q "$OUT/unsigned.apk" classes.dex)
@@ -48,8 +55,8 @@ javac -proc:none -source 11 -target 11 -Xlint:-options \
 "$TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \
   --ks-key-alias "${KEY_ALIAS:-androiddebugkey}" \
-  --ks-pass "pass:${KEYSTORE_PASSWORD:-android}" \
-  --key-pass "pass:${KEY_PASSWORD:-android}" \
+  --ks-pass env:KEYSTORE_PASSWORD \
+  --key-pass env:KEY_PASSWORD \
   --out "$OUT/server-live.apk" \
   "$OUT/aligned.apk"
 "$TOOLS/apksigner" verify "$OUT/server-live.apk"
