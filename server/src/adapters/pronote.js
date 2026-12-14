@@ -108,15 +108,17 @@ export function parseTimetable(body, now, timeZone = 'Europe/Paris') {
       status: text(lesson.status),
     });
   }
-  /* Today while a lesson is still running, otherwise the next day that has one. */
-  let day = null;
-  for (const [date, lessons] of [...days].sort()) {
-    lessons.sort((a, b) => a.startMs - b.startMs);
-    if (!lessons.some(lesson => lesson.endMs > now)) continue;
-    day = { date, lessons };
-    break;
-  }
-  return { day };
+  /* Today while a lesson is still running, otherwise the next day that has one, and the day
+     after it. The page changes to next when the last lesson of day ends, between two polls. */
+  const upcoming = [...days].sort()
+    .map(([date, lessons]) => ({ date, lessons: lessons.sort((a, b) => a.startMs - b.startMs) }))
+    .filter(day => day.lessons.some(lesson => lesson.endMs > now));
+  /* When the last lesson of today ends. The page counts work due today as overdue from then.
+     A day without lessons has no end, so work due on such a day is never overdue that day. */
+  const date = calendar.format(now);
+  const todays = days.get(date);
+  const todayEnd = todays ? { date, endMs: Math.max(...todays.map(lesson => lesson.endMs)) } : null;
+  return { day: upcoming[0] ?? null, next: upcoming[1] ?? null, todayEnd };
 }
 
 export function create(ctx) {

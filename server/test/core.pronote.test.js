@@ -56,24 +56,44 @@ test('PRONOTE homework drops what is done and sorts by due date', () => {
 
 test('PRONOTE timetable shows today until its last lesson ends, then the next day with lessons', () => {
   const lesson = (start, end, extra = {}) => ({ subject: 'NSI', start, end, room: '7404 - Informatique', teacher: 'MIGNOT Y.', canceled: false, ...extra });
-  const body = { lessons: [lesson('2026-12-07T10:00:00', '2026-12-07T12:00:00'), lesson('2026-12-04T08:00:00', '2026-12-04T10:00:00', { canceled: true })] };
+  const body = { lessons: [
+    lesson('2026-12-07T10:00:00', '2026-12-07T12:00:00'),
+    lesson('2026-12-08T14:00:00', '2026-12-08T15:00:00', { subject: 'Anglais' }),
+    lesson('2026-12-08T08:00:00', '2026-12-08T09:00:00', { subject: 'Maths' }),
+    lesson('2026-12-04T08:00:00', '2026-12-04T10:00:00', { canceled: true }),
+  ] };
 
   /* School times carry no zone and must not depend on the server's clock zone. */
   assert.equal(wallTime('2026-12-07T08:00:00', 'Europe/Paris'), Date.UTC(2026, 11, 7, 7));
   assert.equal(wallTime('2026-07-07T08:00:00', 'Europe/Paris'), Date.UTC(2026, 6, 7, 6));
   assert.equal(wallTime('2026-12-07T08:00:00', 'Indian/Reunion'), Date.UTC(2026, 11, 7, 4));
 
-  const evening = Date.parse('2026-12-04T18:00:00+01:00');
-  assert.deepEqual(parseTimetable(body, evening, 'Europe/Paris').day, {
+  const evening = parseTimetable(body, Date.parse('2026-12-04T18:00:00+01:00'), 'Europe/Paris');
+  assert.deepEqual(evening.day, {
     date: '2026-12-07',
     lessons: [{ subject: 'NSI', start: '10:00', end: '12:00', startMs: Date.UTC(2026, 11, 7, 9), endMs: Date.UTC(2026, 11, 7, 11), room: '7404 - Informatique', teacher: 'MIGNOT Y.', group: '', canceled: false, exempted: false, status: '' }],
   });
+  /* The page shows next when the last lesson of day ends, so its lessons are in order too. */
+  assert.deepEqual(evening.next.lessons.map(({ subject, start }) => [subject, start]), [['Maths', '08:00'], ['Anglais', '14:00']]);
+  assert.equal(evening.next.date, '2026-12-08');
+  /* The page needs the end of today even after a poll that no longer sends today. */
+  assert.deepEqual(evening.todayEnd, { date: '2026-12-04', endMs: Date.UTC(2026, 11, 4, 9) });
 
-  const morning = Date.parse('2026-12-04T09:00:00+01:00');
-  const today = parseTimetable(body, morning, 'Europe/Paris').day;
-  assert.equal(today.date, '2026-12-04');
-  assert.equal(today.lessons[0].start, '08:00');
-  assert.equal(today.lessons[0].canceled, true);
+  const morning = parseTimetable(body, Date.parse('2026-12-04T09:00:00+01:00'), 'Europe/Paris');
+  assert.equal(morning.day.date, '2026-12-04');
+  assert.equal(morning.day.lessons[0].start, '08:00');
+  assert.equal(morning.day.lessons[0].canceled, true);
+  assert.equal(morning.next.date, '2026-12-07');
+  assert.deepEqual(morning.todayEnd, evening.todayEnd);
+  /* A day without lessons has no end, so work due on it is not overdue. */
+  const free = parseTimetable(body, Date.parse('2026-12-05T12:00:00+01:00'), 'Europe/Paris');
+  assert.equal(free.todayEnd, null);
+  assert.equal(free.day.date, '2026-12-07');
+  /* The day changes at the end time itself. */
+  const ended = parseTimetable(body, Date.parse('2026-12-04T10:00:00+01:00'), 'Europe/Paris');
+  assert.equal(ended.day.date, '2026-12-07');
+  assert.equal(ended.todayEnd.endMs, Date.parse('2026-12-04T10:00:00+01:00'));
+  assert.equal(parseTimetable({ lessons: [lesson('2026-12-07T10:00:00', '2026-12-07T12:00:00')] }, Date.parse('2026-12-07T12:00:00+01:00'), 'Europe/Paris').next, null);
   assert.throws(() => parseTimetable({ error: 'Session closed' }, morning, 'Europe/Paris'), /unexpected timetable/);
 });
 
@@ -103,6 +123,7 @@ test('PRONOTE adapter is off without a URL and publishes the three parts once', 
   assert.equal(value.grades[0].value, 2.5);
   assert.deepEqual(value.homework.map(({ subject }) => subject), ['NSI']);
   assert.deepEqual(value.day.lessons.map(({ start }) => start), ['10:00']);
+  assert.equal(value.next, null);
   assert.deepEqual(calls.slice(0, 3).map(([url]) => url), ['http://mcpo.example/pronote/get_grades', 'http://mcpo.example/pronote/get_homework', 'http://mcpo.example/pronote/get_timetable']);
   assert.equal(ctx.reports[0].ok, true);
   assert.equal(value.ages.homework, value.ages.day);

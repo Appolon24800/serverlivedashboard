@@ -1868,10 +1868,22 @@ function schoolDates() {
   return { today, tomorrow };
 }
 
-function dueLabel(date, { today, tomorrow }) {
+function dueLabel(date, { today, tomorrow }, over) {
+  const day = shortDay.format(Date.parse(`${date}T12:00:00`));
+  if (date < today || (date === today && over)) return `Overdue · ${day}`;
   if (date === today) return 'Today';
   if (date === tomorrow) return 'Tomorrow';
-  return shortDay.format(Date.parse(`${date}T12:00:00`));
+  return day;
+}
+
+/* The adapter sends today while one of its lessons is still to end, the next day with lessons,
+   and the school day after that. The page leaves today as soon as its last lesson ends.
+   Work due today counts as overdue from then. A day without lessons has no end. */
+function timetableDay(now, today) {
+  const { day, next, todayEnd } = state.pronote ?? {};
+  const shown = [day, next].find((entry) => entry?.lessons.some((lesson) => (lesson.endMs ?? Infinity) > now)) ?? null;
+  const over = todayEnd?.date === today && todayEnd.endMs <= now;
+  return { shown, over };
 }
 
 function schoolEmpty(section, message) {
@@ -1943,25 +1955,24 @@ function renderTimetable(day) {
     row.append(time, text);
     if (label) row.append(el('span', 'lesson-status', label));
     return row;
-  }) : [schoolEmpty('day', day ? 'No more lessons today' : 'No lesson in the next two weeks')]));
+  }) : [schoolEmpty('day', 'No lesson in the next two weeks')]));
 }
 
-function renderHomework() {
+function renderHomework(dates, over) {
   const homework = state.pronote?.homework ?? [];
-  const dates = schoolDates();
   const pages = Math.max(1, Math.ceil(homework.length / HOMEWORK_PER_SLIDE));
   const start = (pronoteSlide % pages) * HOMEWORK_PER_SLIDE;
   const pager = $('homework-pager');
   setText(pager, pages > 1 ? `${start + 1}–${Math.min(start + HOMEWORK_PER_SLIDE, homework.length)} of ${homework.length}` : '');
   $('homework').replaceChildren(...(homework.length ? homework.slice(start, start + HOMEWORK_PER_SLIDE).map((task) => {
     const row = el('li', 'task');
+    const overdue = task.dueDate < dates.today || (task.dueDate === dates.today && over);
     row.dataset.soon = task.dueDate <= dates.tomorrow;
-    row.dataset.overdue = task.dueDate < dates.today;
+    row.dataset.overdue = overdue;
     const head = el('div', 'task-heading');
     const subject = subjectLabel(row, task.subject);
     if (task.attachments) subject.append(el('span', 'task-files', ` · ${plural(task.attachments, 'file')}`));
-    const due = dueLabel(task.dueDate, dates);
-    head.append(subject, el('span', 'task-due', task.dueDate < dates.today ? `Overdue · ${due}` : due));
+    head.append(subject, el('span', 'task-due', dueLabel(task.dueDate, dates, over)));
     row.append(head, el('p', 'task-text', task.description));
     return row;
   }) : [schoolEmpty('homework', 'Nothing to do')]));
@@ -1981,8 +1992,10 @@ function renderPronote() {
     setText(label, stale && age ? ` · ${fmtAgo(source.now() - age)}` : '');
   }
   renderGrades(state.pronote);
-  renderTimetable(state.pronote?.day);
-  renderHomework();
+  const dates = schoolDates();
+  const { shown, over } = timetableDay(source.now(), dates.today);
+  renderTimetable(shown);
+  renderHomework(dates, over);
 }
 
 /* ---------- Perseus commits ---------- */

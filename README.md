@@ -19,12 +19,12 @@ The dashboard runs hands-free, with no touch controls. Home shows for 60 seconds
 - **Today:** weather at 114 Traverse Le Méée, Marseille 8e — current conditions and a five-day forecast with rain chances
 - **AI Hub:** remaining limits and daily token usage from T3 Code.
 - **3D printer:** Bambu Lab print model, layers left, speed and ETA, when a print is running
-- **Pronote** shows the eight latest numeric grades with a nonzero or unspecified coefficient. The timetable highlights the current or next class. Every ten seconds the page rotates through four grades and four assignments, including overdue work from the past week. Subject colors match across all three sections.
+- **Pronote** shows the eight latest numeric grades with a nonzero or unspecified coefficient. The timetable shows today until its last class ends, then the next day with classes, and highlights the current or next class. Work due today counts as overdue from then. Every ten seconds the page rotates through four grades and four assignments, including overdue work from the past week. Subject colors match across all three sections.
 - **Now playing** uses the cover as a still backdrop. Tracks without lyrics keep the cover and progress bar centered. Timed lyrics highlight whole lines for right-to-left text and long unbroken words.
 
 Set `DUOLINGO_USERNAME` in the backend environment to show a public Duolingo profile's streak on the Today page. Set `DUOLINGO_FRIENDS` to a comma-separated list of public Duolingo usernames to show their streaks under Friends. Each flame turns orange once that streak includes today. The widget checks every minute and uses `DUOLINGO_TIMEZONE` for all profiles. The time zone defaults to `Europe/Paris`.
 
-Set `PRONOTE_URL` in the backend environment to the Pronote tool of an MCPO server, such as `http://192.168.1.39:38001/pronote`, to show the Pronote page. The adapter calls its `get_grades`, `get_homework` and `get_timetable` tools every 30 minutes and never writes. `PRONOTE_API_KEY` is optional. Set `PRONOTE_TIMEZONE` to the school's time zone. It defaults to `Europe/Paris`. When one request fails, its panel shows the age of the last successful update while the other panels continue to refresh.
+Set `PRONOTE_URL` in the backend environment to the Pronote tool of an MCPO server, such as `http://192.168.1.39:38001/pronote`, to show the Pronote page. The adapter calls its `get_grades`, `get_homework` and `get_timetable` tools every 30 minutes and never writes. It sends the day after the one shown as well, so the page leaves today when the last class ends instead of at the next update. `PRONOTE_API_KEY` is optional. Set `PRONOTE_TIMEZONE` to the school's time zone. It defaults to `Europe/Paris`. When one request fails, its panel shows the age of the last successful update while the other panels continue to refresh.
 
 The AI usage cards show how much of each window is left, not how much is used.
 
