@@ -48,13 +48,16 @@ export function createPlayer({ publish, now = () => Date.now() } = {}) {
       playing,
       artUrl: str(r.artUrl),
       lyrics: r.lyrics ?? null,
+      lyricsLoading: Boolean(r.lyricsLoading),
     };
   }
 
   /* The lyrics object is cached per song by the adapter, so identity tells a new song's
      lyrics from the same ones seen on every poll. */
   function withLyrics(value, song) {
-    return sameSong(value, song) ? { ...value, id: song.id ?? null, lyrics: song.lyrics ?? null } : value;
+    return sameSong(value, song)
+      ? { ...value, id: song.id ?? null, lyrics: song.lyrics ?? null, lyricsLoading: Boolean(song.lyricsLoading) }
+      : value;
   }
 
   function compute() {
@@ -91,6 +94,7 @@ export function createPlayer({ publish, now = () => Date.now() } = {}) {
       a.playing !== b.playing ||
       a.artUrl !== b.artUrl ||
       a.lyrics !== b.lyrics ||
+      a.lyricsLoading !== b.lyricsLoading ||
       seeked(a, b)
     );
   }

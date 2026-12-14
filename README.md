@@ -20,7 +20,7 @@ The dashboard runs hands-free, with no touch controls. Home shows for 60 seconds
 - **AI Hub:** remaining limits and daily token usage from T3 Code.
 - **3D printer:** Bambu Lab print model, layers left, speed and ETA, when a print is running
 - **Pronote** shows the eight latest numeric grades with a nonzero or unspecified coefficient. The timetable shows today until its last class ends, then the next day with classes, and highlights the current or next class. Work due today counts as overdue from then. Every ten seconds the page rotates through four grades and four assignments, including overdue work from the past week. Subject colors match across all three sections.
-- **Now playing** uses the cover as a still backdrop. Tracks without lyrics keep the cover and progress bar centered. Timed lyrics highlight whole lines for right-to-left text and long unbroken words.
+- **Now playing** uses the cover as a still backdrop. Tracks without lyrics keep the cover and progress bar centered, with a small note while their lyrics are still being fetched. Timed lyrics highlight whole lines for right-to-left text and long unbroken words.
 
 Set `DUOLINGO_USERNAME` in the backend environment to show a public Duolingo profile's streak on the Today page. Set `DUOLINGO_FRIENDS` to a comma-separated list of public Duolingo usernames to show their streaks under Friends. Each flame turns orange once that streak includes today. The widget checks every minute and uses `DUOLINGO_TIMEZONE` for all profiles. The time zone defaults to `Europe/Paris`.
 

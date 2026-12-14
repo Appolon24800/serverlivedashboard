@@ -123,22 +123,25 @@ test('published shape matches the contract', () => {
   const { player, playerEvents } = makePlayer();
   player.setDesktop(desktop({ artUrl: '/api/art/abc' }));
   assert.deepEqual(Object.keys(playerEvents()[0]).sort(), [
-    'album', 'artUrl', 'artist', 'at', 'duration', 'id', 'lyrics', 'playing', 'position', 'source', 'title',
+    'album', 'artUrl', 'artist', 'at', 'duration', 'id', 'lyrics', 'lyricsLoading', 'playing', 'position', 'source', 'title',
   ]);
   assert.equal(playerEvents()[0].id, null);
   assert.equal(playerEvents()[0].lyrics, null);
+  assert.equal(playerEvents()[0].lyricsLoading, false);
 });
 
 test('lyrics that arrive for the same song are published once', () => {
   const { player, playerEvents, advance } = makePlayer();
   const lyrics = { synced: true, lang: 'en', lines: [{ start: 1000, value: 'La la' }] };
-  player.setNavidrome(nav({ id: 'song-1', lyrics: null }));
+  player.setNavidrome(nav({ id: 'song-1', lyrics: null, lyricsLoading: true }));
   advance(1000);
   player.setNavidrome(nav({ id: 'song-1', lyrics }));
   advance(1000);
   player.setNavidrome(nav({ id: 'song-1', lyrics }));
   assert.equal(playerEvents().length, 2, 'the same lyrics object is not a change');
+  assert.equal(playerEvents()[0].lyricsLoading, true);
   assert.equal(playerEvents()[1].lyrics, lyrics);
+  assert.equal(playerEvents()[1].lyricsLoading, false);
   assert.equal(playerEvents()[1].id, 'song-1');
   advance(1000);
   player.setNavidrome(nav({ id: 'song-2', lyrics: null }));
@@ -146,18 +149,48 @@ test('lyrics that arrive for the same song are published once', () => {
   assert.equal(playerEvents()[2].id, 'song-2');
 });
 
+test('lyrics on their way are announced once, and their arrival or miss ends it', () => {
+  const { player, playerEvents, advance } = makePlayer();
+  player.setNavidrome(nav({ id: 'song-1', lyrics: null, lyricsLoading: true }));
+  advance(1000);
+  player.setNavidrome(nav({ id: 'song-1', lyrics: null, lyricsLoading: true }));
+  assert.equal(playerEvents().length, 1, 'a poll during the request is not a change');
+
+  advance(1000);
+  player.setNavidrome(nav({ id: 'song-1', lyrics: null, lyricsLoading: false }));
+  assert.equal(playerEvents().length, 2, 'a song without lyrics publishes the miss');
+  assert.equal(playerEvents()[1].lyricsLoading, false);
+  assert.equal(playerEvents()[1].lyrics, null);
+
+  advance(1000);
+  player.setNavidrome(nav({ id: 'song-2', lyrics: null, lyricsLoading: true }));
+  advance(1000);
+  player.setNavidrome(nav({ id: 'song-2', lyrics: { synced: false, lang: null, lines: [] }, lyricsLoading: false }));
+  assert.equal(playerEvents().length, 4);
+  assert.equal(playerEvents()[2].lyricsLoading, true);
+  assert.equal(playerEvents()[3].lyricsLoading, false);
+});
+
 test('a desktop report of the same song carries its lyrics', () => {
   const { player } = makePlayer();
   const lyrics = { synced: false, lang: null, lines: [{ value: 'Line' }] };
-  player.setNavidrome(nav({ id: 'song-9', title: 'Same Song', artist: 'Someone', lyrics }));
+  player.setNavidrome(nav({ id: 'song-9', title: 'Same Song', artist: 'Someone', lyrics: null, lyricsLoading: true }));
   player.setDesktop(desktop({ title: ' same song ', artist: 'SOMEONE' }));
   let v = player.get();
   assert.equal(v.source, 'desktop');
   assert.equal(v.id, 'song-9');
-  assert.equal(v.lyrics, lyrics);
+  assert.equal(v.lyrics, null, 'the lyrics are still on their way');
+  assert.equal(v.lyricsLoading, true);
 
+  player.setNavidrome(nav({ id: 'song-9', title: 'Same Song', artist: 'Someone', lyrics }));
+  v = player.get();
+  assert.equal(v.lyrics, lyrics);
+  assert.equal(v.lyricsLoading, false);
+
+  player.setNavidrome(nav({ id: 'song-9', title: 'Same Song', artist: 'Someone', lyrics: null, lyricsLoading: true }));
   player.setDesktop(desktop({ title: 'Other Song', artist: 'Someone' }));
   v = player.get();
   assert.equal(v.id, null, 'another song gets no lyrics');
   assert.equal(v.lyrics, null);
+  assert.equal(v.lyricsLoading, false, 'nor the wait for them');
 });

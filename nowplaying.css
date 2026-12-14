@@ -248,8 +248,6 @@
   flex: none;
 }
 
-.np-plain-sheet .np-credit { padding-top: 1.25rem; }
-
 /* The rows take part in the sheet's own column, so its phrase gap sits
    between them the way it does in the app. */
 .np-lyrics { display: contents; }
@@ -338,25 +336,67 @@
 
 .np-lane.np-active { color: var(--foreground); }
 
-/* A long instrumental stretch between two verses, drawn as three notes
-   that fill one after another as the break is played. */
+/* A long instrumental stretch between two verses, drawn as three notes that fill
+   one after another as the break is played. The row is the notes, on a layer of
+   its own like a verse, so lagging behind the sheet never paints them again. */
 .np-break {
   display: flex;
   align-items: center;
   gap: .5rem;
-  width: 100%;
   padding: calc(var(--verse) * .45) var(--side);
   border-radius: var(--radius);
   color: var(--ahead);
+  transform-origin: center;
+  will-change: transform;
 }
 
 .np-break svg { width: var(--verse); height: var(--verse); flex: none; }
 
-/* Where the lyrics come from, at the foot of the sheet. */
-.np-credit {
-  padding: .5rem var(--side) 0;
-  font-size: .75rem;
+/* Under the cover, while the server is still asking for the song's lyrics. It sits in
+   the page's bottom padding, clear of the column's centred content above. */
+.np-loading {
+  position: absolute;
+  left: 50%;
+  bottom: .5rem;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--lane) * .45);
+  transform: translateX(-50%);
   color: var(--quiet);
+  font-size: var(--lane);
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.np-loading[hidden] { display: none; }
+
+.np-dots {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--lane) * .3);
+}
+
+.np-dots i {
+  display: block;
+  width: calc(var(--lane) * .36);
+  height: calc(var(--lane) * .36);
+  border-radius: 50%;
+  background: var(--foreground);
+  opacity: .28;
+  animation: np-pulse 1.2s ease-in-out infinite;
+}
+
+.np-dots i:nth-child(2) { animation-delay: .2s; }
+.np-dots i:nth-child(3) { animation-delay: .4s; }
+
+@keyframes np-pulse {
+  0%, 80%, 100% { opacity: .28; transform: scale(.85); }
+  40% { opacity: .9; transform: scale(1.15); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-dots i { animation: none; opacity: .55; }
 }
 
 /* ---------- corner ---------- */

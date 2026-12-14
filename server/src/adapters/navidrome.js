@@ -140,9 +140,15 @@ function create(ctx) {
     if (lyricsLoading.has(id)) return cached ? cached.lyrics : null;
     lyricsLoading.add(id);
     fetchLyrics(id, salt).then((lyrics) => {
+      lyricsLoading.delete(id);
       lyricsCache.set(id, { at: Date.now(), lyrics });
       while (lyricsCache.size > LYRICS_ITEMS) lyricsCache.delete(lyricsCache.keys().next().value);
-      if (lastReport && lastReport.id === id) ctx.player.setNavidrome({ ...lastReport, lyrics });
+      /* A new report, not the poll's: the player compares a report with the one it has,
+         and would find the poll's unchanged. */
+      if (lastReport && lastReport.id === id) {
+        lastReport = { ...lastReport, lyrics, lyricsLoading: false };
+        ctx.player.setNavidrome(lastReport);
+      }
     }).finally(() => lyricsLoading.delete(id));
     return cached ? cached.lyrics : null;
   }
@@ -190,8 +196,10 @@ function create(ctx) {
       playing: entry.state ? entry.state === 'playing' : true,
       artUrl,
       lyrics: null,
+      lyricsLoading: false,
     };
     lastReport.lyrics = ensureLyrics(entry, salt);
+    lastReport.lyricsLoading = Boolean(lastReport.id && lyricsLoading.has(lastReport.id));
     ctx.player.setNavidrome(lastReport);
   }
 

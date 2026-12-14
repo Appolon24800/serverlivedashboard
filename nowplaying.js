@@ -402,6 +402,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
   const total = page.querySelector('.np-total');
   const panel = page.querySelector('.np-panel');
   const backdrop = page.querySelector('.np-ambient');
+  const loading = page.querySelector('.np-loading');
 
   const state = {
     position: 0,
@@ -419,6 +420,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
     pace: Infinity,
     follow: { position: 0, velocity: 0 },
     seen: 0,
+    target: 0,
     plainShift: 0,
     plainGliding: false,
     plainMoved: false,
@@ -483,20 +485,15 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
   };
 
   /* A long instrumental stretch between two verses, drawn as three notes
-     that fill one after another as the break is played. */
+     that fill one after another as the break is played. The notes are the row
+     itself, on one layer like a verse, so the lag moves them and nothing else. */
   const breakRow = (brk) => {
-    const row = el('div', 'np-row');
-    const body = el('div', 'np-break');
-    body.innerHTML = MUSIC_NOTE + MUSIC_NOTE + MUSIC_NOTE;
-    row.append(body);
+    const row = el('div', 'np-row np-break');
+    row.innerHTML = MUSIC_NOTE + MUSIC_NOTE + MUSIC_NOTE;
     brk.row = row;
-    brk.el = body;
-    brk.icons = [...body.querySelectorAll('svg')];
+    brk.icons = [...row.querySelectorAll('svg')];
     return row;
   };
-
-  /* Who the lyrics come from, at the foot of the sheet. */
-  const creditRow = () => el('div', 'np-row np-credit', 'Lyrics from Navidrome');
 
   const buildSheet = () => {
     const fragment = document.createDocumentFragment();
@@ -525,7 +522,6 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
         fragment.append(verseRow(line));
       });
     }
-    if (song.lines.length) fragment.append(creditRow());
     lyrics.replaceChildren(fragment);
     Object.assign(state, {
       active: undefined,
@@ -535,6 +531,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
       departedAt: -1,
       follow: { position: 0, velocity: 0 },
       seen: 0,
+      target: 0,
       plainShift: 0,
       plainGliding: false,
       plainMoved: false,
@@ -782,7 +779,8 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
         line.sung.style.display = line.shown ? '' : 'none';
       }
       if (!line.shown) return;
-      style(line.sung, 'opacity', active ? 1 : ramp(state.departedAt));
+      /* The copy a verse leaves behind fades out over the same 200ms as its growth. */
+      style(line.sung, 'opacity', active ? 1 : 1 - ramp(state.departedAt));
       line.rows.forEach((row) => {
         const reach = Math.round(revealed(row, state.position) * 4) / 4;
         if (reach !== row.reach) {
@@ -974,6 +972,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
     sheet.scrollTop = clamp(focus.offsetTop - state.pin, 0, state.maxScroll);
     state.follow = { position: sheet.scrollTop, velocity: 0 };
     state.seen = sheet.scrollTop;
+    state.target = sheet.scrollTop;
   };
 
   const repin = () => {
@@ -983,6 +982,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
     state.plainMoved = false;
     state.follow = { position: sheet.scrollTop, velocity: 0 };
     state.seen = sheet.scrollTop;
+    state.target = sheet.scrollTop;
     if (!song.timed) state.plainGliding = !reducedMotion.matches;
     follow.classList.remove('np-shown');
   };
@@ -1064,21 +1064,28 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
     let step = 0;
     if (!focus || !state.pinned) {
       state.seen = sheet.scrollTop;
+      state.target = sheet.scrollTop;
       state.flying = false;
       state.follow = { position: sheet.scrollTop, velocity: 0 };
     } else {
       const focusTop = state.breaking ? state.breaking.top : song.lines[state.active]?.top;
       const target = clamp((focusTop ?? focus.offsetTop) - state.pin, 0, maxScroll());
+      /* The sheet keeps one direction from the moment it is aimed until it is aimed
+         again: a spring that overshoots its mark is still on its way down. */
+      if (target !== state.target) {
+        state.flew = target >= state.follow.position;
+        state.target = target;
+      }
       const before = state.seen;
       state.follow = LYRICS_SCROLL.step(state.follow, target, dt);
       const next = Math.round(state.follow.position);
       if (next !== state.seen) {
         sheet.scrollTop = state.follow.position;
         state.seen = sheet.scrollTop;
+        markVisible();
       }
       step = state.seen - before;
       state.flying = !LYRICS_SCROLL.settled(state.follow, target, 0.001);
-      state.flew = target >= before;
     }
     lagRows(step, dt);
   };
@@ -1111,13 +1118,17 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
       return row;
     }
     if (step === 0 && !row.drift) return row;
-    const top = row.top ?? row.row.offsetTop;
-    const lean = state.flew ? clamp(top / view, 0, 1) : 1 - clamp(top / view, 0, 1);
+    /* How far down the sheet's window the row rests, which sets both how far it lags
+       and how slowly it settles, so the verses come to rest in turn down the window. */
+    const along = clamp(((row.top ?? row.row.offsetTop) - state.seen) / Math.max(view, 1), 0, 1);
+    const lean = state.flew ? along : 1 - along;
     const most = Math.min(state.verse * LAG, view * LAG_SHARE);
     const held = row.drift || { position: 0, velocity: 0 };
     const spring = lagSpring(lean);
+    /* The sheet has just slid `step` under the row. A row with weight stays behind by a
+       share of that step, toward where the sheet came from, and springs back to its place. */
     row.drift = spring.step(
-      { position: clamp(held.position - step * LAG_TRAIL * lean, -most, most), velocity: held.velocity },
+      { position: clamp(held.position + step * LAG_TRAIL * lean, -most, most), velocity: held.velocity },
       0,
       beat,
     );
@@ -1166,6 +1177,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
     lyricsSeen = signature;
     song = songOf(lyrics, duration);
     page.classList.toggle('np-solo', !song.lines.length);
+    setLoading(false);
     buildSheet();
     buildKaraoke();
     layout();
@@ -1225,6 +1237,12 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
 
   // ---------- outside ----------
 
+  /* The lyrics are asked for apart from the player update, so the page says so under the
+     cover until they arrive or the song turns out to have none. */
+  const setLoading = (on) => {
+    if (loading) loading.hidden = !on || song.lines.length > 0;
+  };
+
   /* Called for every player update. Lyrics can arrive after the song has started. */
   const setPlayer = (player) => {
     if (!player) {
@@ -1234,6 +1252,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
       setMeta(null);
       setArt(null);
       setLyrics(null, 0);
+      setLoading(false);
       return;
     }
     const key = [player.source, player.id, player.title, player.artist, player.album].join('\u0000');
@@ -1245,6 +1264,7 @@ function createNowPlaying(page, { coverNode, player: read, now: sourceNow = Date
     setArt(player);
     // Live updates deserialize the same lyrics again. Keep the current scroll position.
     setLyrics(player.lyrics, player.duration);
+    setLoading(player.lyricsLoading === true);
   };
 
   let laidOut = false;

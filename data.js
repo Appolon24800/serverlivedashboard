@@ -193,6 +193,7 @@ export function createSyntheticSource() {
   const t3code = { name: 'UbuntuVM', vmState: 'running', online: true, latencyMs: 4, checkedAt: boot };
 
   const playerMode = params.get('player');
+  const lyricsMode = params.get('lyrics');
   let trackIndex = countParam('track', 0) % TRACKS.length;
   let player = playerMode === 'off' ? null : {
     ...TRACKS[trackIndex],
@@ -201,6 +202,7 @@ export function createSyntheticSource() {
     at: boot,
     playing: playerMode !== 'paused',
     artUrl: null,
+    ...(lyricsMode === 'loading' ? { lyrics: null, lyricsLoading: true } : { lyricsLoading: false }),
   };
 
   const streams = VIEWERS.slice(0, countParam('streams', 2)).map((viewer) => ({ ...viewer, at: boot, artUrl: null }));

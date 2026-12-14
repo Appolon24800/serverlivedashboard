@@ -182,8 +182,10 @@ test('navidrome loads lyrics apart from the poll and attaches them when they arr
   assert.ok(await waitFor(() => ctx.playerCalls.length > 0));
   assert.equal(ctx.playerCalls[0].id, 'song-1');
   assert.equal(ctx.playerCalls[0].lyrics, null, 'the poll does not wait for lyrics');
+  assert.equal(ctx.playerCalls[0].lyricsLoading, true, 'the lyrics are announced as on their way');
   assert.ok(await waitFor(() => ctx.playerCalls.some((c) => c && c.lyrics)));
   const sung = ctx.playerCalls.find((c) => c && c.lyrics);
+  assert.equal(sung.lyricsLoading, false, 'their arrival ends the wait');
   assert.equal(sung.title, 'Track A');
   assert.equal(sung.position, 40);
   assert.deepEqual(sung.lyrics, {
@@ -203,9 +205,11 @@ test('navidrome loads lyrics apart from the poll and attaches them when they arr
   await pick('song-2');
   await waitFor(() => lyricCalls.filter((x) => x === 'song-2').length >= 2);
   assert.equal(ctx.playerCalls.filter((c) => c && c.id === 'song-2').some((c) => c.lyrics), false);
+  assert.ok(ctx.playerCalls.filter((c) => c && c.id === 'song-2').some((c) => c.lyricsLoading === false), 'a song without lyrics ends the wait');
   await pick('song-3');
   await sleep(200);
   assert.equal(ctx.playerCalls.filter((c) => c && c.id === 'song-3').some((c) => c.lyrics), false);
+  assert.ok(ctx.playerCalls.filter((c) => c && c.id === 'song-3').some((c) => c.lyricsLoading === false), 'a failed lyrics request ends the wait');
   assert.equal(ctx.reports.some((r) => !r.ok), false, 'a lyrics failure is not reported');
   await pick('song-4');
   assert.ok(await waitFor(() => ctx.playerCalls.some((c) => c && c.id === 'song-4' && c.lyrics)));
