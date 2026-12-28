@@ -8,14 +8,19 @@ import { promisify } from 'node:util';
      u32 'SLP1', u32 layers, u32 shell lines, u32 inner lines, f32 min x, min y, max x, max y, max z
      u32 per layer: shell lines up to the end of the layer, then the same for inner lines
      12 bytes per line, shell first: i16 x0, y0, x1, y1 and u16 z in 0.01 mm, u8 width, u8 height in 0.01 mm
-   Shell lines are the ones seen from outside. Inner lines show only near the layer being printed. */
+   Shell lines are the ones seen from outside. Inner lines show only near the layer being printed.
+   A print with very many lines keeps the walls of one layer in a few in its shell, each as tall as
+   the few together. The walls of the others are inner lines, so the layers being printed stay exact. */
 export const MAGIC = 0x31504c53;
 export const HEADER_BYTES = 36;
 export const LINE_BYTES = 12;
 const MAX_SHELL = 350_000;
+const GOOD_SHELL = 20_000;
+const MAX_STRIDE = 8;
 const MAX_LINES = 600_000;
 const MAX_LAYERS = 20_000;
 const SHELL = /outer wall|external perimeter|overhang|top surface|top solid|bottom surface|support|prime tower|wipe tower|brim|ironing/i;
+const WALL = /outer wall|external perimeter|overhang/i;
 const SKIPPED = /custom|skirt|flush/i;
 
 /* The G-code of the first plate in a 3MF, as a stream, found through the archive's directory. */
@@ -119,7 +124,7 @@ function arcPoints(from, to, i, j, clockwise, tolerance) {
 }
 
 /* Reads G-code from any async source of text or bytes. Returns null when it holds nothing to draw. */
-export async function parseToolpath(source, tolerance = .04) {
+export async function parseToolpath(source, { tolerance = .04, stride = 1, layers = 0 } = {}) {
   const shell = createLines();
   const inner = createLines();
   const ends = [];
@@ -131,6 +136,7 @@ export async function parseToolpath(source, tolerance = .04) {
   let height = .2;
   let width = .42;
   let kind = null;
+  let wall = false;
   let position = [0, 0];
   let z = 0;
   let extruded = 0;
@@ -140,12 +146,15 @@ export async function parseToolpath(source, tolerance = .04) {
 
   function finishRun() {
     if (run.length > 1 && kind) {
-      const store = kind === 'shell' ? shell : inner;
+      /* The layers left over at the top are too few for a group of their own. */
+      const grouped = wall && stride > 1 && layer <= layers - layers % stride;
+      const store = kind === 'shell' && !(grouped && layer % stride) ? shell : inner;
+      const tall = grouped && store === shell ? height * stride : height;
       const points = simplify(run, tolerance);
       const at = layerZ ?? z;
       for (let index = 1; index < points.length; index += 1) {
-        if (kind === 'inner' && shell.count + inner.count >= MAX_LINES) break;
-        store.add(points[index - 1], points[index], at, width, height);
+        if (store === inner && shell.count + inner.count >= MAX_LINES) break;
+        store.add(points[index - 1], points[index], at, width, tall);
       }
       if (shell.count > MAX_SHELL) throw new Error('print has too many lines to draw');
       for (const [x, y] of points) {
@@ -176,6 +185,7 @@ export async function parseToolpath(source, tolerance = .04) {
     const value = text.slice(colon + 1).trim();
     if (name === 'FEATURE' || name === 'TYPE') {
       finishRun();
+      wall = WALL.test(value);
       kind = layer === 0 || SKIPPED.test(value) ? null : SHELL.test(value) ? 'shell' : 'inner';
     } else if (name === 'LINE_WIDTH' || name === 'WIDTH') {
       finishRun();
@@ -252,9 +262,17 @@ export async function parseToolpath(source, tolerance = .04) {
   return Buffer.concat([head, shell.bytes(), inner.bytes()]);
 }
 
+function* pieces(buffer, size = 64 * 1024) {
+  for (let at = 0; at < buffer.length; at += size) yield buffer.subarray(at, at + size);
+}
+
 export async function buildShape({ path, buffer }) {
-  const source = /\.gcode$/i.test(path) ? Readable.from([buffer]) : openGcode(buffer);
-  /* A long file has more detail than the page can show. */
-  const shape = await parseToolpath(source, buffer.length > 8 * 1024 * 1024 ? .1 : .04);
+  const open = () => (/\.gcode$/i.test(path) ? Readable.from(pieces(buffer)) : openGcode(buffer));
+  let shape = await parseToolpath(open());
+  const lines = shape?.readUInt32LE(8) ?? 0;
+  if (lines > GOOD_SHELL) {
+    const stride = Math.min(MAX_STRIDE, Math.ceil(lines / GOOD_SHELL));
+    shape = await parseToolpath(open(), { tolerance: .1, stride, layers: shape.readUInt32LE(4) });
+  }
   return shape && promisify(gzip)(shape);
 }

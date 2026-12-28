@@ -9,6 +9,10 @@ const TILT = .56;
 const START_ANGLE = -.6;
 /* Sparse infill is open, so the inner lines of a few layers show through it. */
 const INNER_LAYERS = 8;
+/* Drawing at most this often leaves a 90 Hz tablet every second refresh, evenly. */
+const FRAME_MS = 15;
+/* A tablet cannot turn more lines than this smoothly, so a denser print stands still. */
+const MAX_TURNING = 40_000;
 
 /* How much larger the near side is drawn. */
 const DEPTH = .16;
@@ -38,12 +42,16 @@ void main() {
   float span = length(along);
   along = span > 0. ? along / span : vec2(1., 0.);
   vec2 across = vec2(-along.y, along.x);
+  /* The viewer is on the side of negative y, once the part is turned. */
+  mat2 turned = mat2(turn.x, turn.y, -turn.y, turn.x);
+  float side = facing.y > .5 && (turned * across).y > 0. ? -1. : 1.;
+  float tail = facing.x > .5 && (turned * along).y > 0. ? 0. : corner.x;
   /* The ends run on a little, so that lines close at corners. */
-  vec2 flat2 = mix(from, to, corner.x) + along * (corner.x * 2. - 1.) * size.x * .0035 + across * corner.y * size.x * .005;
+  vec2 flat2 = mix(from, to, tail) + along * (tail * 2. - 1.) * size.x * .0035 + across * corner.y * side * size.x * .005;
   vec3 point = vec3(flat2, (top - size.y * (1. - corner.z)) * .01) - center;
-  vec3 out3 = vec3(along * facing.x + across * facing.y, facing.z);
-  point.xy = mat2(turn.x, turn.y, -turn.y, turn.x) * point.xy;
-  out3.xy = mat2(turn.x, turn.y, -turn.y, turn.x) * out3.xy;
+  vec3 out3 = vec3(along * facing.x * (tail * 2. - 1.) + across * facing.y * side, facing.z);
+  point.xy = turned * point.xy;
+  out3.xy = turned * out3.xy;
   float up = point.z * tilt.x + point.y * tilt.y;
   float away = point.y * tilt.x - point.z * tilt.y;
   float depth = 1. + away / reach * DEPTH;
@@ -72,18 +80,17 @@ void main() {
   result = vec4(lit * alpha, alpha);
 }`;
 
-/* The five faces of a box that can be seen from above, as corner and facing. */
+/* The top of a box, one long side and one end, as corner and facing. The shader turns the side
+   and the end to the viewer, since the other two and the bottom are never seen. */
 function boxVertices() {
   const faces = [
     [[0, -1, 1], [1, -1, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]],
     [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1], [0, 1, 0]],
-    [[0, -1, 0], [1, -1, 0], [1, -1, 1], [0, -1, 1], [0, -1, 0]],
     [[1, -1, 0], [1, 1, 0], [1, 1, 1], [1, -1, 1], [1, 0, 0]],
-    [[0, -1, 0], [0, 1, 0], [0, 1, 1], [0, -1, 1], [-1, 0, 0]],
   ];
   return new Float32Array(faces.flatMap((face) => [0, 1, 2, 0, 2, 3].flatMap((index) => [...face[index], ...face[4]])));
 }
-const BOX_VERTICES = 30;
+const BOX_VERTICES = 18;
 
 export function parseShape(buffer) {
   const head = new DataView(buffer);
@@ -126,6 +133,7 @@ export function createPrintModel(canvas, { onReady = () => {}, still = () => fal
   let retry = null;
   let colors = null;
   let unsupported = false;
+  let drawn = 0;
 
   function compile(type, source) {
     const shader = gl.createShader(type);
@@ -177,6 +185,7 @@ export function createPrintModel(canvas, { onReady = () => {}, still = () => fal
 
   function drawLines(first, end) {
     if (end <= first) return;
+    drawn += end - first;
     const at = first * LINE_BYTES;
     gl.vertexAttribPointer(2, 4, gl.SHORT, false, LINE_BYTES, at);
     gl.vertexAttribPointer(3, 1, gl.UNSIGNED_SHORT, false, LINE_BYTES, at + 8);
@@ -214,6 +223,7 @@ export function createPrintModel(canvas, { onReady = () => {}, still = () => fal
     const zoom = Math.min(width / 2 / radius * (1 - DEPTH), height / (highest - lowest)) * .98;
     const current = Math.min(layer, shape.layers) - 1;
 
+    drawn = 0;
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -248,10 +258,12 @@ export function createPrintModel(canvas, { onReady = () => {}, still = () => fal
   function tick(now) {
     frame = 0;
     if (!active || !shape || gl.isContextLost()) return;
-    angle += Math.min(100, lastAt ? now - lastAt : 0) / TURN_MS * 2 * Math.PI;
-    lastAt = now;
-    draw();
-    if (!still()) frame = requestAnimationFrame(tick);
+    if (!lastAt || now - lastAt >= FRAME_MS) {
+      angle += Math.min(100, lastAt ? now - lastAt : 0) / TURN_MS * 2 * Math.PI;
+      lastAt = now;
+      draw();
+    }
+    if (!still() && drawn <= MAX_TURNING) frame = requestAnimationFrame(tick);
   }
 
   function wake() {

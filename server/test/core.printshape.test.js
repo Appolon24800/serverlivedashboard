@@ -74,6 +74,24 @@ test('text split anywhere reads the same, and a file without a print gives nothi
   await assert.rejects(buildShape({ path: '/a.3mf', buffer: Buffer.alloc(40) }), /not a 3MF/);
 });
 
+test('a dense print keeps one wall in a few, as tall as the few, and the rest as inner lines', async () => {
+  const layers = Array.from({ length: 5 }, (_, index) => `; CHANGE_LAYER
+; Z_HEIGHT: ${(index + 1) / 5}
+; LAYER_HEIGHT: 0.2
+; FEATURE: Outer wall
+G1 X0 Y0
+G1 X10 Y0 E1
+; FEATURE: Top surface
+G1 X0 Y5
+G1 X10 Y5 E1
+`).join('');
+  const shape = parseShape(bufferOf(await parseToolpath([Buffer.from(`M83\n${layers}`)], { stride: 2, layers: 5 })));
+  assert.deepEqual([...shape.shellEnds], [1, 3, 4, 6, 8]);
+  assert.deepEqual([...shape.innerEnds], [1, 1, 2, 2, 2]);
+  assert.equal(shape.lines[1 * LINE_BYTES + 11], 40, 'the kept wall covers two layers');
+  assert.equal(shape.lines[6 * LINE_BYTES + 11], 20, 'the layer left over keeps its height');
+});
+
 test('simplifying keeps corners', () => {
   assert.deepEqual(simplify([[0, 0], [5, .01], [10, 0], [10, 10]], .04), [[0, 0], [10, 0], [10, 10]]);
 });
