@@ -1,10 +1,16 @@
+import { createHash } from 'node:crypto';
 import { connect as tlsConnect } from 'node:tls';
+import { fetchPrinterFile } from '../printer-files.js';
+import { buildShape } from '../toolpath.js';
 
 /* Read-only print status over the printer's LAN MQTT broker. The only message sent is "report everything". */
 const PORT = 8883;
 const KEEPALIVE_S = 30;
 const RETRY_MS = 30_000;
+const ETA_SLACK_MS = 90_000;
 const SILENCE_MS = 90_000;
+const SHAPE_MAX_BYTES = 24 * 1024 * 1024;
+const SHAPE_TRIES = 3;
 const ACTIVE = new Set(['PREPARE', 'RUNNING', 'PAUSE', 'FAILED']);
 const SPEEDS = { 1: 'Silent', 2: 'Standard', 3: 'Sport', 4: 'Ludicrous' };
 
@@ -78,6 +84,16 @@ const cleanModel = (name) => String(name || '')
   .replace(/\.gcode(\.3mf)?$|\.3mf$/i, '')
   .trim();
 
+/* Where the file of the running print can be. Control characters would end the FTP command early. */
+export function printPaths(print) {
+  const named = String(print.gcode_file || '').replace(/^\/+/, '');
+  const task = String(print.subtask_name || '').replaceAll('/', '-');
+  const names = [];
+  if (/\.(3mf|gcode)$/i.test(named) && !/^(data\/)?Metadata\//i.test(named)) names.push(named);
+  if (task) names.push(/\.3mf$/i.test(task) ? task : `${task}.gcode.3mf`, `${task}.3mf`);
+  return [...new Set(names.flatMap((name) => [`/${name}`, `/cache/${name}`]))].filter((path) => !/[\0-\x1f\x7f]/.test(path));
+}
+
 /* Reports are partial, so they are merged before being shaped for the dashboard. */
 export function toPrinter(print, nowMs = Date.now()) {
   const state = print.gcode_state;
@@ -107,6 +123,7 @@ export function create(ctx) {
   const pin = env.BAMBU_TLS_SHA256 ? env.BAMBU_TLS_SHA256.replace(/:/g, '').toLowerCase() : null;
   const configured = Boolean(host && serial && code && pin);
   const connectTls = ctx.tlsConnect || tlsConnect;
+  const fetchFile = ctx.fetchPrinterFile || fetchPrinterFile;
 
   let socket = null;
   let retry = null;
@@ -116,14 +133,42 @@ export function create(ctx) {
   let lastData = 0;
   let merged = {};
   let lastSig = null;
+  let etaAt = null;
+  let shape = { job: null, url: null, tries: 0, busy: false, retryAt: 0 };
 
   function publish() {
-    const value = toPrinter(merged);
-    const { etaAt, ...stable } = value ?? {};
-    const sig = JSON.stringify({ stable, eta: etaAt ? Math.round(etaAt / 60_000) : null });
+    const status = toPrinter(merged);
+    if (status) loadShape();
+    /* The printer counts whole minutes, so an estimate that moved less than that is the same one. */
+    if (!status?.etaAt || etaAt === null || Math.abs(status.etaAt - etaAt) > ETA_SLACK_MS) etaAt = status?.etaAt ?? null;
+    const value = status && { ...status, etaAt, shapeUrl: shape.url };
+    const sig = JSON.stringify(value);
     if (sig !== lastSig) {
       lastSig = sig;
       ctx.publish('printer', value);
+    }
+  }
+
+  /* The shape is an extra: when it cannot be read, the page keeps its plain layer figure. */
+  async function loadShape() {
+    const paths = printPaths(merged);
+    const job = JSON.stringify([paths, merged.subtask_id, merged.task_id]);
+    if (job !== shape.job) shape = { job, url: null, tries: 0, busy: false, retryAt: 0 };
+    const mine = shape;
+    if (!ctx.shapes || !paths.length || mine.url || mine.busy || mine.tries >= SHAPE_TRIES || Date.now() < mine.retryAt) return;
+    mine.busy = true;
+    mine.tries += 1;
+    try {
+      const file = await fetchFile({ host, code, pin }, paths, SHAPE_MAX_BYTES);
+      const built = file && await buildShape(file);
+      if (stopped || shape !== mine || !built) return;
+      mine.url = ctx.shapes.put(createHash('sha256').update(built).digest('hex').slice(0, 16), built);
+      if (socket) publish();
+    } catch (error) {
+      console.warn(`[bambu] print shape unavailable: ${error.message}`);
+    } finally {
+      mine.busy = false;
+      mine.retryAt = Date.now() + RETRY_MS;
     }
   }
 

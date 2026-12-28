@@ -45,6 +45,7 @@ export async function createLiveSource(base, onWaiting = () => {}) {
     if (topic === 'streams' || topic === 'recent') {
       return (data ?? []).map((item) => ({ ...item, artUrl: absolute(item.artUrl) }));
     }
+    if (topic === 'printer' && data) return { ...data, shapeUrl: absolute(data.shapeUrl) };
     if (topic === 'apps') return (data ?? []).map((item) => ({ ...item, icon: absolute(item.icon) }));
     if (topic === 'commits' && data) {
       return { ...data, commits: (data.commits ?? []).map((item) => ({ ...item, avatar: absolute(item.avatar) })) };
@@ -71,7 +72,7 @@ export async function createLiveSource(base, onWaiting = () => {}) {
       await wait(delay);
     }
   }
-  ['player', 'streams', 'recent', 'apps', 'commits', 'duolingo'].forEach((topic) => {
+  ['printer', 'player', 'streams', 'recent', 'apps', 'commits', 'duolingo'].forEach((topic) => {
     if (snapshot[topic] !== undefined) snapshot[topic] = resolveArt(topic, snapshot[topic]);
   });
 

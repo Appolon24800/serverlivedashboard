@@ -272,7 +272,8 @@
                 <p class="printer-percent"><span id="printer-percent">0</span><small>%</small></p>
               </div>
               <figure class="layer-figure" id="layer-figure" hidden>
-                <div class="layer-stack" aria-hidden="true"><i></i></div>
+                <div class="layer-stack" id="layer-stack" aria-hidden="true"><i></i></div>
+                <canvas class="print-model" id="print-model" aria-hidden="true" hidden></canvas>
                 <figcaption id="printer-layer-note"></figcaption>
               </figure>
             </div>
@@ -291,7 +292,11 @@
             <article class="internet-tile">
               <h3 class="label"><svg class="ic" aria-hidden="true"><use href="#i-schedule"/></svg>Time left</h3>
               <p class="internet-value" id="printer-eta">–</p>
-              <p class="tile-note" id="printer-eta-note"></p>
+            </article>
+            <article class="internet-tile">
+              <h3 class="label"><svg class="ic" aria-hidden="true"><use href="#i-check_circle"/></svg>Done at</h3>
+              <p class="internet-value" id="printer-done">–</p>
+              <p class="tile-note" id="printer-done-note"></p>
             </article>
           </div>
         </section>

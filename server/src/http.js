@@ -1,10 +1,11 @@
 import { createServer } from 'node:http';
+import { gunzipSync } from 'node:zlib';
 import { handleNowPlaying } from './companion.js';
 import { serveStatic } from './static.js';
 
 const ART_ID = /^[a-f0-9]{16}$/;
 
-export function createApp({ config, state, hub, art, player, wake = null, log = console }) {
+export function createApp({ config, state, hub, art, shapes = null, player, wake = null, log = console }) {
   function corsHeaders(req) {
     const origin = req.headers.origin;
     if (!origin || !config.allowedOrigins.has(origin)) return {};
@@ -92,6 +93,25 @@ export function createApp({ config, state, hub, art, player, wake = null, log = 
         ...cors,
       });
       res.end(entry.buffer);
+      return;
+    }
+    if (req.method === 'GET' && pathname.startsWith('/api/printer/shape/')) {
+      const gzipped = shapes?.get(pathname.slice('/api/printer/shape/'.length));
+      if (!gzipped) {
+        sendJson(res, 404, { error: 'not found' }, cors);
+        return;
+      }
+      const packed = /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+      const body = packed ? gzipped : gunzipSync(gzipped);
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': body.length,
+        ...(packed ? { 'Content-Encoding': 'gzip' } : {}),
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ...cors,
+        Vary: cors.Vary ? `${cors.Vary}, Accept-Encoding` : 'Accept-Encoding',
+      });
+      res.end(body);
       return;
     }
     if (config.staticDir) {

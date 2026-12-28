@@ -1,6 +1,7 @@
 import { createSyntheticSource } from './data.js';
 import { createLiveSource } from './live.js';
 import { createNowPlaying } from './nowplaying.js';
+import { createPrintModel } from './printmodel.js';
 
 const CONFIG = {
   /* The 90 Hz tablet can present one chart frame every three refreshes. */
@@ -1307,6 +1308,7 @@ function navigate(index) {
   }
   /* The player animates only while it is shown. */
   if (currentPage === NOW_PAGE && target !== NOW_PAGE) nowPage.setActive(false);
+  if (currentPage === PRINTER_PAGE) printModel.setActive(false);
   recentPages.push(currentPage);
   if (recentPages.length > 5) recentPages.shift();
   settlePages();
@@ -1319,6 +1321,7 @@ function navigate(index) {
     renderPronote();
   }
   if (target === NOW_PAGE) nowPage.setActive(true);
+  if (target === PRINTER_PAGE) printModel.setActive(true);
   incoming.classList.add('on');
   /* The grid measures its free space, so it renders once the page is shown. */
   if (target === STORAGE_PAGE) renderAppInventory();
@@ -2017,6 +2020,16 @@ function renderCommits() {
 /* ---------- 3D printer ---------- */
 const PRINT_STATES = { PREPARE: 'Preparing', RUNNING: 'Printing', PAUSE: 'Paused', FAILED: 'Failed' };
 
+const printModel = createPrintModel($('print-model'), {
+  still: () => reducedMotion.matches,
+  /* Without a shape the plain layer figure stays. */
+  onReady(ready) {
+    $('layer-figure').dataset.model = ready ? 'on' : 'off';
+    $('print-model').hidden = !ready;
+    $('layer-stack').hidden = ready;
+  },
+});
+
 function renderPrinter() {
   const { printer } = state;
   if (printer) {
@@ -2035,8 +2048,11 @@ function renderPrinter() {
     setText($('printer-speed-note'), printer.speedPercent === null ? '' : `${printer.speedPercent}%`);
     const left = printer.etaAt === null ? null : printer.etaAt - Date.now();
     setText($('printer-eta'), left === null ? '–' : fmtIn(left));
-    setText($('printer-eta-note'), left === null ? '' : `Done at ${clockFormat.format(printer.etaAt)}`);
+    setText($('printer-done'), left === null ? '–' : clockFormat.format(printer.etaAt));
+    const nextDay = left !== null && new Date(printer.etaAt).toDateString() !== new Date().toDateString();
+    setText($('printer-done-note'), nextDay ? dateFormat.format(printer.etaAt) : '');
   }
+  printModel.set(printer?.shapeUrl ?? null, printer?.layer ?? 0);
   updateAvailablePages();
 }
 
@@ -2197,6 +2213,7 @@ function syncChartLoop() {
 
 document.addEventListener('visibilitychange', () => {
   nowPage.setActive(!document.hidden && currentPage === NOW_PAGE);
+  printModel.setActive(!document.hidden && currentPage === PRINTER_PAGE);
   if (document.hidden) {
     stopLoop();
     stopRotation();

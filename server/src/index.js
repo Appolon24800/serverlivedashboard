@@ -7,6 +7,7 @@ import { createArt } from './art.js';
 import { createPlayer } from './player.js';
 import { createApp } from './http.js';
 import { loadAdapters } from './loader.js';
+import { createShapes } from './shapes.js';
 import { createWake } from './wake.js';
 
 export async function main(env = process.env) {
@@ -14,18 +15,20 @@ export async function main(env = process.env) {
   const state = createState();
   const hub = createHub();
   const art = createArt({ maxItems: 192 });
+  const shapes = createShapes();
   const player = createPlayer({ publish: state.publish });
 
   const adapters = await loadAdapters({
     env,
     publish: state.publish,
     art: { put: art.put, fetch: art.fetch },
+    shapes,
     player: { setNavidrome: player.setNavidrome, setDesktop: player.setDesktop },
   });
 
   state.subscribe((topic, value) => hub.broadcast(topic, value));
 
-  const { server } = createApp({ config, state, hub, art, player, wake: createWake({ token: config.wakeToken }) });
+  const { server } = createApp({ config, state, hub, art, shapes, player, wake: createWake({ token: config.wakeToken }) });
   await new Promise((resolve) => server.listen(config.port, resolve));
   hub.start();
   player.start();
