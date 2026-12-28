@@ -109,6 +109,29 @@ test('memUsed never goes below zero when ARC is huge', async (t) => {
   assert.equal(first.memUsed, 0);
 });
 
+test('memory by owner needs only the container total, with no virtual machine slice', async (t) => {
+  const { proc, sys } = await makeFixtures();
+  /* 2 GiB in containers. The NAS runs no VM, so no machine.slice cgroup exists after a reboot. */
+  await mkdir(path.join(sys, 'fs/cgroup/docker'), { recursive: true });
+  await writeFile(`${sys}/fs/cgroup/docker/memory.current`, String(2 * 1024 ** 3));
+  const { ctx } = makeCtx(proc, sys);
+  const adapter = create(ctx);
+  t.after(() => adapter.stop());
+  const first = await adapter.start();
+  assert.deepEqual(first.memParts, { apps: 2, arc: 1, system: 13, free: 0 });
+  assert.equal(first.memUsed, 15, 'containers and the host, without the ZFS cache');
+});
+
+test('memory by owner is null without the container total', async (t) => {
+  const { proc, sys } = await makeFixtures();
+  const { ctx } = makeCtx(proc, sys);
+  const adapter = create(ctx);
+  t.after(() => adapter.stop());
+  const first = await adapter.start();
+  assert.equal(first.memParts, null);
+  assert.equal(first.memUsed, 11.25, 'without owners, memory used comes from MemAvailable');
+});
+
 test('missing iface and hwmon degrade to zeros and null', async (t) => {
   const { proc, sys } = await makeFixtures();
   const { ctx } = makeCtx(proc, sys);

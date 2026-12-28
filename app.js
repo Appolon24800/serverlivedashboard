@@ -439,7 +439,6 @@ const state = {
   system: initial.system ?? EMPTY_SYSTEM,
   pools: initial.pools ?? [],
   apps: initial.apps ?? [],
-  t3code: initial.t3code ?? null,
   player: initial.player ?? null,
   streams: initial.streams ?? [],
   usage: initial.usage ?? [],
@@ -754,24 +753,6 @@ function renderApps() {
   bindText('apps-running', running);
   bindText('apps-total', `of ${state.apps.length}`);
   renderStatus();
-}
-
-const t3Cards = [...document.querySelectorAll('.t3')];
-function renderT3() {
-  const t3 = state.t3code;
-  const vmState = t3?.vmState ?? 'unknown';
-  const online = Boolean(t3?.online);
-  let cardState = 'unknown';
-  let label = 'Not connected';
-  if (t3) {
-    cardState = online ? 'online' : vmState === 'running' ? 'degraded' : 'offline';
-    label = online ? 'Online' : vmState === 'running' ? 'Not responding' : 'Offline';
-  }
-  t3Cards.forEach((card) => { card.dataset.state = cardState; });
-  bindText('t3-name', t3?.name ?? 'UbuntuVM');
-  bindText('t3-state', label);
-  bindText('t3-vm', { running: 'Running', stopped: 'Stopped' }[vmState] ?? 'Unknown');
-  bindText('t3-latency', online && t3.latencyMs !== null ? `${Math.round(t3.latencyMs)} ms` : '–');
 }
 
 const SOURCE_NAMES = { navidrome: 'Navidrome', desktop: 'Desktop' };
@@ -1564,7 +1545,7 @@ function renderHubUsage() {
 }
 
 /* ---------- Memory by owner ---------- */
-const MEM_PARTS = [['apps', 'Apps'], ['vms', 'VMs'], ['arc', 'ZFS cache'], ['system', 'System'], ['free', 'Free']];
+const MEM_PARTS = [['apps', 'Apps'], ['arc', 'ZFS cache'], ['system', 'System'], ['free', 'Free']];
 const memRows = new Map();
 
 function buildMemory() {
@@ -2304,7 +2285,6 @@ const handlers = {
     renderApps();
     if (currentPage === STORAGE_PAGE && previousGroups !== appGroups) resumeRotation();
   },
-  t3code(data) { state.t3code = data; renderT3(); },
   player(data) { state.player = data; renderPlayer(); },
   streams(data) { state.streams = data ?? []; renderStreams(); },
   recent(data) { state.recent = data ?? []; renderRecent(); },
@@ -2349,7 +2329,6 @@ handlers.system(state.system);
 renderPools();
 renderApps();
 alertsReady = true;
-renderT3();
 renderPlayer();
 renderStreams();
 renderRecent();

@@ -42,7 +42,7 @@ test('snapshot has all keys with defaults before data', async () => {
   const snap = await res.json();
   assert.deepEqual(Object.keys(snap).sort(), [
     'apps', 'commits', 'cs2', 'duolingo', 'freebox', 'git', 'history', 'hub', 'hubHistory', 'markets', 'player', 'pools', 'printer', 'pronote', 'recent', 'sources',
-    'streams', 'system', 't3code', 'usage', 'weather',
+    'streams', 'system', 'usage', 'weather',
   ]);
   assert.deepEqual(snap.history, []);
   assert.deepEqual(snap.pools, []);
@@ -56,7 +56,6 @@ test('snapshot has all keys with defaults before data', async () => {
   assert.equal(snap.duolingo, null);
   assert.equal(snap.pronote, null);
   assert.equal(snap.system, null);
-  assert.equal(snap.t3code, null);
   assert.equal(snap.player, null);
   assert.deepEqual(snap.git, { prs: [], days: [] });
   assert.deepEqual(snap.sources, {});

@@ -73,16 +73,15 @@ function arcSize(arcstatsText) {
   return m ? Number(m[1]) : null;
 }
 
-/* Splits physical memory by owner: containers, virtual machines, ARC, the host and free space. */
-function memoryParts(mem, appsText, vmsText, arcstatsText) {
+/* Splits physical memory by owner: containers, ARC, the host and free space. The NAS runs no virtual
+   machine, so what is neither container nor ARC belongs to the host. */
+function memoryParts(mem, appsText, arcstatsText) {
   const apps = Number((appsText || '').trim());
-  const vms = Number((vmsText || '').trim());
   const arc = arcSize(arcstatsText);
-  if (!appsText || !vmsText || arc === null || !Number.isFinite(apps) || !Number.isFinite(vms) || mem.MemFree == null) return null;
-  const system = Math.max(0, mem.MemTotal - mem.MemFree - apps - vms - arc);
+  if (!appsText || arc === null || !Number.isFinite(apps) || mem.MemFree == null) return null;
+  const system = Math.max(0, mem.MemTotal - mem.MemFree - apps - arc);
   return {
     apps: round(apps / GB, 2),
-    vms: round(vms / GB, 2),
     arc: round(arc / GB, 2),
     system: round(system / GB, 2),
     free: round(mem.MemFree / GB, 2),
@@ -135,7 +134,7 @@ export function create(ctx) {
 
   async function sample() {
     const now = Date.now();
-    const [statText, meminfoText, loadavgText, uptimeText, arcstatsText, temp, appsMemText, vmsMemText] = await Promise.all([
+    const [statText, meminfoText, loadavgText, uptimeText, arcstatsText, temp, appsMemText] = await Promise.all([
       text(`${proc}/stat`),
       text(`${proc}/meminfo`),
       text(`${proc}/loadavg`),
@@ -143,7 +142,6 @@ export function create(ctx) {
       text(`${proc}/spl/kstat/zfs/arcstats`),
       readTemp(sys),
       text(`${sys}/fs/cgroup/docker/memory.current`),
-      text(`${sys}/fs/cgroup/machine.slice/memory.current`),
     ]);
 
     const cpu = parseStat(statText);
@@ -168,8 +166,8 @@ export function create(ctx) {
       const reclaim = arcReclaimable(arcstatsText);
       memUsed = round(Math.max(0, mem.MemTotal - mem.MemAvailable - reclaim) / GB, 2);
     }
-    const memParts = memTotal != null ? memoryParts(mem, appsMemText, vmsMemText, arcstatsText) : null;
-    if (memParts) memUsed = round(memParts.apps + memParts.vms + memParts.system, 2);
+    const memParts = memTotal != null ? memoryParts(mem, appsMemText, arcstatsText) : null;
+    if (memParts) memUsed = round(memParts.apps + memParts.system, 2);
 
     const loadavg = (loadavgText || '').trim().split(/\s+/);
     const load = Number(loadavg[0]);

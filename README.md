@@ -9,9 +9,9 @@ An always-on server dashboard PWA for a landscape Android tablet, designed for t
 The dashboard runs hands-free, with no touch controls. Home shows for 60 seconds and each other page for 20. The order is shuffled, and a page cannot come back until five other turns have passed. A problem takes over the screen: if a pool or app has one, the Storage page stays on screen until it clears, and the status chip only appears when something is wrong.
 
 - **Home:** live CPU, now playing, AI usage from T3 Code, rotating every 30 seconds when several providers report it, and key totals
-- **System:** CPU threads, memory split by owner (apps, VMs, ZFS cache, system, free), network and temperature
+- **System:** CPU threads, memory split by owner (apps, ZFS cache, system, free), network and temperature
 - **Internet:** Freebox uptime, live link speed and totals since its last restart
-- **Storage:** TrueNAS pools, apps (each as its icon with a status dot) and T3 Code
+- **Storage:** TrueNAS pools and apps (each as its icon with a status dot)
 - **Media:** Navidrome and Jellyfin
 - **Recently added:** new episodes, shows, movies, albums and artists from Sonarr, Radarr and Lidarr; a bulk music import collapses into one card
 - **Activity:** contribution calendar and pull requests

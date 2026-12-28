@@ -10,7 +10,6 @@ export function createState() {
     system: null,
     pools: [],
     apps: [],
-    t3code: null,
     player: null,
     streams: [],
     recent: [],

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import { create } from '../src/adapters/truenas.js';
-import { createWsServer, jsonServer, makeCtx, lastPub, waitFor } from './adapters-helpers.js';
+import { createWsServer, makeCtx, lastPub, waitFor } from './adapters-helpers.js';
 
 const POOLS = [
   { name: 'tank', allocated: 3e12, size: 8e12, status: 'ONLINE' },
@@ -17,13 +17,9 @@ const APPS = [
   { name: 'tautulli', state: 'STOPPED' },
   { name: 'pihole', state: 'RUNNING', metadata: {} },
 ];
-const VMS = [
-  { name: 'UbuntuVM', status: 'RUNNING' },
-  { name: 'windows', status: 'STOPPED' },
-];
 
 function rpcServer() {
-  const state = { authKeys: [], failPools: false, gotClose: false, subscriptions: [], stats: null };
+  const state = { authKeys: [], failPools: false, gotClose: false, subscriptions: [], stats: null, methods: [] };
   const srv = createWsServer((conn) => {
     conn.on('message', (raw) => {
       const m = JSON.parse(raw);
@@ -32,6 +28,7 @@ function rpcServer() {
         conn.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: true }));
         return;
       }
+      state.methods.push(m.method);
       let result;
       if (m.method === 'pool.query') {
         if (state.failPools) {
@@ -40,7 +37,6 @@ function rpcServer() {
         }
         result = POOLS;
       } else if (m.method === 'app.query') result = APPS;
-      else if (m.method === 'vm.query') result = VMS;
       else if (m.method === 'boot.get_state') {
         result = { name: 'boot-pool', allocated: 0.1e12, size: 0.25e12, status: 'ONLINE' };
       } else if (m.method === 'core.subscribe') {
@@ -59,24 +55,19 @@ function rpcServer() {
   return { ...srv, state };
 }
 
-test('truenas publishes pools, apps, t3code and reports ok', async () => {
+test('truenas publishes pools and apps, reports ok and asks nothing about virtual machines', async () => {
   const { server, state } = rpcServer();
-  const t3 = jsonServer({ '/': () => 'ok' });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  await new Promise((r) => t3.listen(0, '127.0.0.1', r));
-  const t3Port = t3.address().port;
   const env = {
     TRUENAS_URL: 'http://127.0.0.1:' + server.address().port,
     TRUENAS_API_KEY: 'sekrit-key',
     APPS_IGNORE: 'pihell', // should not match anything
-    T3CODE_VM_NAME: 'UbuntuVM',
-    T3CODE_URL: 'http://127.0.0.1:' + t3Port + '/',
   };
-  const ctx = makeCtx(env, { intervals: { pools: 40000, apps: 40000, t3code: 40000 } });
+  const ctx = makeCtx(env, { intervals: { pools: 40000, apps: 40000 } });
   const adapter = create(ctx);
   assert.equal(adapter.configured, true);
   adapter.start();
-  assert.ok(await waitFor(() => lastPub(ctx, 'pools') && lastPub(ctx, 'apps') && lastPub(ctx, 't3code')));
+  assert.ok(await waitFor(() => lastPub(ctx, 'pools') && lastPub(ctx, 'apps')));
   assert.deepEqual(state.authKeys, ['sekrit-key']);
   const pools = lastPub(ctx, 'pools');
   assert.equal(pools.length, 3);
@@ -93,16 +84,11 @@ test('truenas publishes pools, apps, t3code and reports ok', async () => {
     { name: 'pihole', state: 'running', icon: null, update: false, ...idle },
   ]);
   assert.deepEqual(state.subscriptions, ['app.stats']);
-  const t3v = lastPub(ctx, 't3code');
-  assert.equal(t3v.name, 'UbuntuVM');
-  assert.equal(t3v.vmState, 'running');
-  assert.equal(t3v.online, true);
-  assert.equal(typeof t3v.latencyMs, 'number');
-  assert.ok(t3v.checkedAt <= Date.now());
+  assert.ok(!state.methods.includes('vm.query'), 'the NAS runs no virtual machine, so none is queried');
+  assert.equal(ctx.published.some((p) => p.topic === 't3code'), false);
   assert.ok(ctx.reports.some((r) => r.ok === true));
   adapter.stop();
   await new Promise((r) => server.close(r));
-  await new Promise((r) => t3.close(r));
 });
 
 test('truenas adds smoothed app.stats usage to running apps', async () => {
@@ -117,7 +103,7 @@ test('truenas adds smoothed app.stats usage to running apps', async () => {
   const ctx = makeCtx({
     TRUENAS_URL: 'http://127.0.0.1:' + server.address().port,
     TRUENAS_API_KEY: 'k',
-  }, { intervals: { pools: 40000, apps: 40000, t3code: 40000 } });
+  }, { intervals: { pools: 40000, apps: 40000 } });
   const adapter = create(ctx);
   adapter.start();
   const published = await waitFor(() => lastPub(ctx, 'apps')?.some((a) => a.cpu !== null));
@@ -135,24 +121,19 @@ test('truenas adds smoothed app.stats usage to running apps', async () => {
   assert.equal(apps.find((a) => a.name === 'pihole').memory, null, 'an app without stats shows none');
 });
 
-test('truenas ignores APPS_IGNORE and handles unknown vm / no T3CODE_URL', async () => {
+test('truenas ignores APPS_IGNORE', async () => {
   const { server } = rpcServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const env = {
     TRUENAS_URL: 'http://127.0.0.1:' + server.address().port + '/',
     TRUENAS_API_KEY: 'k',
     APPS_IGNORE: 'plex, pihile' , // only plex ignored
-    T3CODE_VM_MATCH: 'nope',
   };
-  const ctx = makeCtx(env, { intervals: { pools: 40000, apps: 40000, t3code: 40000 } });
+  const ctx = makeCtx(env, { intervals: { pools: 40000, apps: 40000 } });
   const adapter = create(ctx);
   adapter.start();
   assert.ok(await waitFor(() => lastPub(ctx, 'apps')));
   assert.ok(!lastPub(ctx, 'apps').some((a) => a.name === 'plex'));
-  const t3v = lastPub(ctx, 't3code');
-  assert.equal(t3v.vmState, 'unknown');
-  assert.equal(t3v.online, false);
-  assert.equal(t3v.latencyMs, null);
   adapter.stop();
   await new Promise((r) => server.close(r));
 });
@@ -163,9 +144,8 @@ test('truenas failure keeps last value, reports error without api key', async ()
   const env = {
     TRUENAS_URL: 'http://127.0.0.1:' + server.address().port,
     TRUENAS_API_KEY: 'topsecret-abc123',
-    T3CODE_VM_MATCH: 'UbuntuVM',
   };
-  const ctx = makeCtx(env, { intervals: { pools: 60, apps: 40000, t3code: 40000 } });
+  const ctx = makeCtx(env, { intervals: { pools: 60, apps: 40000 } });
   const adapter = create(ctx);
   adapter.start();
   assert.ok(await waitFor(() => lastPub(ctx, 'pools')));
@@ -198,9 +178,8 @@ test('truenas reconnects after disconnect', async () => {
   const env = {
     TRUENAS_URL: 'http://127.0.0.1:' + server.address().port,
     TRUENAS_API_KEY: 'k2',
-    T3CODE_VM_MATCH: 'UbuntuVM',
   };
-  const ctx = makeCtx(env, { intervals: { pools: 40000, apps: 40000, t3code: 40000 } });
+  const ctx = makeCtx(env, { intervals: { pools: 40000, apps: 40000 } });
   const adapter = create(ctx);
   adapter.start();
   assert.ok(await waitFor(() => lastPub(ctx, 'apps')));

@@ -2,7 +2,7 @@
  * Synthetic data source, used when no backend is configured.
  *
  * It follows the same topics as the Docker backend in server/:
- *   snapshot()     -> { history, system, pools, apps, t3code, player, streams, recent, freebox, usage,
+ *   snapshot()     -> { history, system, pools, apps, player, streams, recent, freebox, usage,
  *                       hub, hubHistory, markets, weather, duolingo, pronote, cs2, printer, commits, git }
  *   subscribe(fn)  -> unsubscribe; fn(topic, data) runs on every update
  *   start() / stop()
@@ -165,7 +165,7 @@ export function createSyntheticSource() {
       threads: THREADS,
       memUsed,
       memTotal: MEM_TOTAL,
-      memParts: { apps: memUsed * 0.3, vms: memUsed * 0.58, arc, system: memUsed * 0.12, free: MEM_TOTAL - memUsed - arc },
+      memParts: { apps: memUsed * 0.72, arc, system: memUsed * 0.28, free: MEM_TOTAL - memUsed - arc },
       down: down.next(),
       up: up.next(),
       temp: temp.next(),
@@ -180,7 +180,6 @@ export function createSyntheticSource() {
   const pools = [
     { name: 'volume1', used: 18.6, total: 24.1, health: 'ONLINE' },
     { name: 'fast', used: 0.14, total: 0.23, health: 'ONLINE' },
-    { name: 'VM', used: 0.04, total: 0.46, health: 'ONLINE' },
     { name: 'boot-pool', used: 0.03, total: 0.22, health: 'ONLINE' },
   ];
   /* A few apps do most of the work, like on the real server. */
@@ -190,7 +189,6 @@ export function createSyntheticSource() {
     return { name, state: 'running', icon: null, update: name === 'immich' || name === 'gitea', cpu, memory, rx: rate * 0.3, tx: rate * 0.7 };
   });
   const appBase = apps.map((app) => ({ cpu: app.cpu, rx: app.rx, tx: app.tx }));
-  const t3code = { name: 'UbuntuVM', vmState: 'running', online: true, latencyMs: 4, checkedAt: boot };
 
   const playerMode = params.get('player');
   const lyricsMode = params.get('lyrics');
@@ -445,17 +443,14 @@ export function createSyntheticSource() {
 
   function tickServices() {
     pools[0].used = clamp(pools[0].used + Math.random() * 0.002, 0, pools[0].total);
-    t3code.latencyMs = clamp(Math.round(t3code.latencyMs + (Math.random() - 0.5) * 3), 2, 12);
-    t3code.checkedAt = Date.now();
     emit('pools', clone(pools));
-    emit('t3code', clone(t3code));
   }
 
   return {
     live: false,
     /* The clock its published times are dated with: this device's. */
     now: Date.now,
-    snapshot: () => clone({ history, system, pools, apps, t3code, player, streams, recent, freebox, usage, hub, hubHistory, markets, weather, duolingo, pronote, cs2, printer, commits, git }),
+    snapshot: () => clone({ history, system, pools, apps, player, streams, recent, freebox, usage, hub, hubHistory, markets, weather, duolingo, pronote, cs2, printer, commits, git }),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

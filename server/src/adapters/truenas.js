@@ -20,10 +20,8 @@ function create(ctx) {
   const url = env.TRUENAS_URL;
   const apiKey = env.TRUENAS_API_KEY;
   const configured = Boolean(url && apiKey);
-  const iv = Object.assign({ pools: 30000, apps: 10000, t3code: 10000 }, ctx.intervals);
+  const iv = Object.assign({ pools: 30000, apps: 10000 }, ctx.intervals);
   const ignore = new Set(String(env.APPS_IGNORE || '').split(',').map((s) => s.trim()).filter(Boolean));
-  const vmMatch = env.T3CODE_VM_MATCH || env.T3CODE_VM_NAME || 'UbuntuVM';
-  const t3Url = env.T3CODE_URL || null;
   const WS = ctx.WebSocket || globalThis.WebSocket;
   const tlsPin = env.TRUENAS_TLS_SHA256 || null;
   let tunnel = null;
@@ -219,43 +217,11 @@ function create(ctx) {
     publishApps();
   }
 
-  async function pollT3code() {
-    const rx = new RegExp(String(vmMatch).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    const vms = await rpc('vm.query', []);
-    const vm = vms.find((v) => rx.test(v.name || ''));
-    const vmStatus = typeof vm?.status === 'object' ? vm.status?.state : vm?.status;
-    const vmState = vm ? (vmStatus === 'RUNNING' ? 'running' : 'stopped') : 'unknown';
-    let online = false;
-    let latencyMs = null;
-    if (t3Url) {
-      const t0 = Date.now();
-      try {
-        const ctrl = new AbortController();
-        const to = setTimeout(() => ctrl.abort(), 3000);
-        await fetch(t3Url, { signal: ctrl.signal, redirect: 'manual' });
-        clearTimeout(to);
-        online = true;
-        latencyMs = Date.now() - t0;
-      } catch {
-        online = false;
-        latencyMs = null;
-      }
-    }
-    ctx.publish('t3code', {
-      name: env.T3CODE_VM_NAME || (vm ? vm.name : vmMatch),
-      vmState,
-      online,
-      latencyMs,
-      checkedAt: Date.now(),
-    });
-  }
-
   function startPolls() {
     if (pollTimersStarted) return;
     pollTimersStarted = true;
     schedule('pools', iv.pools, pollPools);
     schedule('apps', iv.apps, pollApps);
-    schedule('t3code', iv.t3code, pollT3code);
   }
 
   function clearPolls() {
